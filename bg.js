@@ -59,8 +59,11 @@ void main(){
   gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
   const uR = gl.getUniformLocation(prog, "r"), uT = gl.getUniformLocation(prog, "t");
 
-  const SCALE = 0.5;
+  // Économie : résolution et images/seconde plus basses dans l'appli (le fond y est assombri),
+  // pause quand une fenêtre est ouverte ou que l'onglet est caché.
+  const inApp = () => document.body.classList.contains("in-app");
   function resize() {
+    const SCALE = inApp() ? 0.38 : 0.5;
     const w = Math.max(1, Math.round(innerWidth * SCALE)), h = Math.max(1, Math.round(innerHeight * SCALE));
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; gl.viewport(0, 0, w, h); }
   }
@@ -71,7 +74,8 @@ void main(){
   let last = 0, raf = 0;
   function frame(now) {
     raf = requestAnimationFrame(frame);
-    if (now - last < 1000 / 30) return; // 30 i/s max
+    if (now - last < 1000 / (inApp() ? 20 : 30)) return;
+    if (document.querySelector(".modal-bg")) return;
     last = now;
     resize();
     gl.uniform2f(uR, canvas.width, canvas.height);

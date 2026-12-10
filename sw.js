@@ -1,5 +1,6 @@
 // PRIZM-HUB service worker : hors-ligne basique + notifications push
-const CACHE = "prizm-hub-v10";
+const CACHE = "prizm-hub-v11";
+const IMG_CACHE = "prizm-img-v1";
 const SHELL = ["./", "index.html", "styles.css", "app.js", "bg.js", "config.js", "manifest.webmanifest",
   "assets/logo.png", "assets/badge-96.png", "assets/icon-192.png", "assets/icon-512.png", "assets/favicon.png"];
 
@@ -7,20 +8,35 @@ self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
 self.addEventListener("activate", (e) => {
-  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== IMG_CACHE).map((k) => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
+// Stratégie de cache :
+//  • page HTML : réseau d'abord (toujours la dernière version), cache si hors-ligne
+//  • fichiers versionnés (?v=…) et images : cache d'abord (instantané), réseau sinon
+//  • images Valorant (agents, maps, rangs) : cache d'abord, gardées entre les visites
 self.addEventListener("fetch", (e) => {
-  const url = new URL(e.request.url);
-  if (e.request.method !== "GET" || url.origin !== location.origin) return;
-  // Réseau d'abord (pour avoir toujours la dernière version), cache si hors-ligne
-  // Toujours redemander au serveur la dernière version (évite le cache de 10 min de GitHub Pages)
-  e.respondWith(
-    fetch(new Request(e.request.url, { cache: "no-cache", credentials: "same-origin" })).then((res) => {
-      const copy = res.clone();
-      caches.open(CACHE).then((c) => c.put(e.request, copy));
+  const req = e.request;
+  if (req.method !== "GET") return;
+  const url = new URL(req.url);
+  const sameOrigin = url.origin === location.origin;
+  const isGameImg = url.hostname === "media.valorant-api.com";
+  if (!sameOrigin && !isGameImg) return;
+
+  const cacheFirst = isGameImg || url.search.includes("v=") || url.pathname.includes("/assets/");
+  if (cacheFirst) {
+    e.respondWith(caches.match(req).then((hit) => hit || fetch(req).then((res) => {
+      if (res.ok || res.type === "opaque") { const copy = res.clone(); caches.open(isGameImg ? IMG_CACHE : CACHE).then((c) => c.put(req, copy)); }
       return res;
-    }).catch(() => caches.match(e.request).then((r) => r || caches.match("./")))
+    })));
+    return;
+  }
+  e.respondWith(
+    fetch(new Request(req.url, { cache: "no-cache", credentials: "same-origin" })).then((res) => {
+      const copy = res.clone();
+      caches.open(CACHE).then((c) => c.put(req, copy));
+      return res;
+    }).catch(() => caches.match(req, { ignoreSearch: true }).then((r) => r || caches.match("./")))
   );
 });
 

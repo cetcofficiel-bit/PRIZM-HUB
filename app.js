@@ -106,6 +106,7 @@ function toast(msg, err = false) {
   setTimeout(() => t.remove(), err ? 4500 : 2600);
 }
 async function act(fn, okMsg) {
+  S.quietUntil = Date.now() + 1500; // nos propres modifications ne relancent pas un 2e rafraîchissement
   try { const r = await fn(); if (okMsg) toast(okMsg); return r; }
   catch (e) { console.error(e); toast(friendlyError(e), true); return undefined; }
 }
@@ -319,7 +320,7 @@ function readCache(uid) {
 const SNAP_ROUTES = /^#\/(planning|dispos|progres(\/\w+)?|equipe)?$/;
 function saveSnapshot(hash, view) {
   if (!SNAP_ROUTES.test(hash)) return;
-  try { const h = view.innerHTML; if (h.length < 200000) localStorage.setItem("ph_snap:" + hash, h); } catch (_) {}
+  try { const h = view.innerHTML; if (h.length < 120000) localStorage.setItem("ph_snap:" + hash, h); } catch (_) {}
 }
 function showSnapshot(hash) {
   try {
@@ -337,6 +338,7 @@ function startRealtime() {
   const onChange = () => {
     clearTimeout(S.rtTimer);
     S.rtTimer = setTimeout(() => {
+      if (Date.now() < (S.quietUntil || 0)) return;
       if (document.visibilityState !== "visible") { S.rtPending = true; return; }
       const a = document.activeElement;
       if ($(".modal-bg") || (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName))) { S.rtPending = true; return; }
@@ -510,15 +512,6 @@ function bindRsvp(el, after) {
     haptic();
     act(async () => { await setRsvp(box.dataset.rsvp, b.dataset.s); after?.(); }, b.dataset.s === "absent" ? "Absence notée" : "Réponse enregistrée");
   }));
-}
-function counts(rs) {
-  const c = { present: 0, peut_etre: 0, absent: 0 };
-  rs.forEach((r) => c[r.status]++);
-  return c;
-}
-function countsHTML(rs) {
-  const c = counts(rs);
-  return `<div class="counts"><span><i class="dot present"></i>${c.present}</span><span><i class="dot peut_etre"></i>${c.peut_etre}</span><span><i class="dot absent"></i>${c.absent}</span></div>`;
 }
 function evRow(e, rs, quick = false, abs = []) {
   const mine = effStatus(rs, abs, S.me.id, e).status;
