@@ -190,8 +190,8 @@ async function syncDiscordProfile() {
 function renderLogin() {
   clearTimers();
   $("#app").innerHTML = `<div class="auth"><div class="auth-card">
-    <img class="logo" src="assets/logo.png" alt="PRIZM">
-    <div class="hub">HUB</div>
+    <span class="logo-chrome" role="img" aria-label="PRIZM"></span>
+    <div class="hub">Hub</div>
     <p>Planning, dispos et progression de l'équipe, au même endroit.</p>
     <button class="btn block discord-btn" id="login">Se connecter avec Discord</button>
     <p class="tiny dim" style="margin-top:18px">Réservé aux membres de PRIZM.</p>
@@ -208,8 +208,8 @@ function renderJoin() {
   clearTimers();
   const { name, avatar: a } = discordMeta();
   $("#app").innerHTML = `<div class="auth"><div class="auth-card">
-    <img class="logo" src="assets/logo.png" alt="PRIZM">
-    <div class="hub">HUB</div>
+    <span class="logo-chrome" role="img" aria-label="PRIZM"></span>
+    <div class="hub">Hub</div>
     <div class="card stack" style="text-align:left">
       <div class="row">${avatar({ display_name: name, avatar_url: a }, "lg")}<div><div class="tiny muted">Connecté en tant que</div><b>${esc(name)}</b></div></div>
       <label class="field">Code équipe
@@ -232,7 +232,7 @@ function renderJoin() {
 }
 
 function renderFatal(err) {
-  $("#app").innerHTML = `<div class="auth"><div class="auth-card"><img class="logo" src="assets/logo.png" alt="PRIZM">
+  $("#app").innerHTML = `<div class="auth"><div class="auth-card"><span class="logo-chrome" role="img" aria-label="PRIZM"></span>
     <p>Impossible de charger PRIZM-HUB.<br><span class="tiny">${esc(friendlyError(err))}</span></p>
     <button class="btn" onclick="location.reload()">Réessayer</button></div></div>`;
 }
@@ -249,10 +249,10 @@ const NAV = [
 ];
 function renderShell() {
   $("#app").innerHTML = `<div class="shell">
-    <header class="topbar"><img class="logo" src="assets/logo.png" alt="PRIZM"><span class="hub">HUB</span><span class="spacer"></span>
+    <header class="topbar"><span class="logo-chrome" role="img" aria-label="PRIZM"></span><span class="hub">Hub</span><span class="spacer"></span>
       <a href="#/equipe" aria-label="Mon profil">${avatar(S.me)}</a></header>
     <nav class="tabs">
-      <div class="brand"><img src="assets/logo.png" alt="PRIZM"><div>HUB</div></div>
+      <div class="brand"><span class="logo-chrome" role="img" aria-label="PRIZM"></span><div class="hub">Hub</div></div>
       ${NAV.map(([h, ic, l]) => `<a href="${h}" data-nav="${h}">${icon(ic)}<span>${l}</span></a>`).join("")}
       <div class="me">${avatar(S.me, "sm")}<span class="grow">${esc(S.me.display_name)}</span></div>
     </nav>
@@ -286,6 +286,9 @@ async function route() {
     box.querySelector("#retry")?.addEventListener("click", route);
   }
   if (seq !== routeSeq) return;
+  const changed = S.lastHash !== hash;
+  S.lastHash = hash;
+  view.classList.toggle("view-enter", changed);
   view.replaceChildren(box);
   S.lastRender = Date.now();
   if (!hash.startsWith("#/event")) window.scrollTo(0, 0);
@@ -398,7 +401,7 @@ async function pageHome(el) {
     const cd = $("#cd", el);
     const tick = () => {
       const ms = new Date(next.starts_at) - Date.now();
-      if (ms <= 0) { cd.innerHTML = `<div style="min-width:auto;padding:8px 14px"><b class="prism-text" style="font-size:1.1rem">EN COURS</b></div>`; return; }
+      if (ms <= 0) { cd.innerHTML = `<div style="min-width:auto;padding:10px 16px"><b style="font-size:1.1rem">En cours</b></div>`; return; }
       const d = Math.floor(ms / 864e5), h = Math.floor(ms / 3600e3) % 24, m = Math.floor(ms / 60e3) % 60, s = Math.floor(ms / 1e3) % 60;
       cd.innerHTML = (d ? `<div><b>${d}</b><span>jours</span></div>` : "") + `<div><b>${pad(h)}</b><span>h</span></div><div><b>${pad(m)}</b><span>min</span></div>` + (d ? "" : `<div><b>${pad(s)}</b><span>sec</span></div>`);
     };
@@ -426,9 +429,9 @@ async function pagePlanning(el) {
   el.innerHTML = `
     <div class="page-head"><div><div class="kicker">Praccs · matchs · tournois · calls</div><h1>Planning</h1></div>
       <button class="btn primary" id="new">${icon("plus")} Nouveau</button></div>
-    <div class="row between" style="margin-bottom:16px">
+    <div class="row between wrap" style="margin-bottom:16px">
       <div class="seg"><button data-tab="avenir" class="${S.planTab === "avenir" ? "on" : ""}">À venir</button><button data-tab="passes" class="${S.planTab === "passes" ? "on" : ""}">Passés</button></div>
-      <div class="legend"><span><i class="dot present" style="display:inline-block"></i> présent</span><span><i class="dot peut_etre" style="display:inline-block"></i> peut-être</span><span><i class="dot absent" style="display:inline-block"></i> absent</span></div>
+      <div class="legend"><span class="row" style="gap:6px"><span class="dot present"></span>présent</span><span class="row" style="gap:6px"><span class="dot peut_etre"></span>peut-être</span><span class="row" style="gap:6px"><span class="dot absent"></span>absent</span></div>
     </div>
     ${events.length ? [...groups].map(([k, evs]) => `
       <div class="day-group"><div class="day-label ${k === todayKey() ? "today" : ""}">${relDay(evs[0].starts_at)}</div>
@@ -621,7 +624,7 @@ async function pageDispos(el) {
     return `<div class="avail view">${header}${HOURS.map((h) => hourRow(h, DAYS.map((_, w) => {
       const c = tit.filter((m) => byMember.get(m.id)?.has(key(w, h))).length;
       const full = n > 0 && c === n;
-      const bg = full ? "" : c ? `background:rgba(139,92,246,${0.12 + (c / Math.max(n, 1)) * 0.6});border-color:transparent` : "";
+      const bg = full ? "" : c ? `background:rgba(255,255,255,${0.06 + (c / Math.max(n, 1)) * 0.32});border-color:transparent` : "";
       return `<div class="c lvl ${full ? "full" : ""}" style="${bg}" data-w="${w}" data-h="${h}">${c || ""}</div>`;
     }).join(""))).join("")}</div>`;
   }
@@ -675,7 +678,7 @@ async function pageDispos(el) {
         <div class="card">
           <div class="card-title"><h2>Titulaires dispo</h2><span class="tiny muted">${n} titulaire${n > 1 ? "s" : ""}</span></div>
           <div class="avail-wrap">${teamGrid()}</div>
-          <div class="legend" style="margin-top:12px"><span><i style="background:var(--prism)"></i>Tous dispo</span><span><i style="background:rgba(139,92,246,.5)"></i>Une partie</span><span>Touche une case pour voir qui</span></div>
+          <div class="legend" style="margin-top:12px"><span><i style="background:var(--chrome)"></i>Tous dispo</span><span><i style="background:rgba(255,255,255,.25)"></i>Une partie</span><span>Touche une case pour voir qui</span></div>
         </div>
         <div class="stack">
           <div class="card"><h2>${partial ? `Meilleurs créneaux (${n - 1}/${n})` : "Créneaux parfaits"}</h2>
@@ -810,7 +813,7 @@ function sparkline(values) {
   const W = 300, H = 70, max = Math.max(...values) * 1.08, min = Math.min(...values) * 0.9;
   const x = (i) => (i / (values.length - 1)) * W, y = (v) => H - ((v - min) / (max - min || 1)) * H;
   const pts = values.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
-  return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><defs><linearGradient id="sg" x1="0" x2="1"><stop offset="0" stop-color="#22d3ee"/><stop offset=".5" stop-color="#8b5cf6"/><stop offset="1" stop-color="#f43f5e"/></linearGradient></defs>
+  return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><defs><linearGradient id="sg" x1="0" x2="1"><stop offset="0" stop-color="#6b6b6b"/><stop offset=".6" stop-color="#d9d9d9"/><stop offset="1" stop-color="#ffffff"/></linearGradient></defs>
     <polyline points="${pts}" fill="none" stroke="url(#sg)" stroke-width="2.5" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`;
 }
 async function renderStats(el) {
@@ -921,7 +924,7 @@ async function renderRoutine(el) {
       <div class="card">
         <div class="streak"><div class="num prism-text">${r.streak}</div><div class="muted small">jour${r.streak > 1 ? "s" : ""} d'affilée<br>avec la routine complète</div></div>
         <div class="heat" style="margin-top:16px">${days.map((k) => `<i class="${r.items.length && (r.perDay[k] || 0) >= r.items.length ? "f" : r.perDay[k] ? "p" : ""}" title="${k}"></i>`).join("")}</div>
-        <div class="legend" style="margin-top:10px"><span><i style="background:var(--prism)"></i>Complète</span><span><i style="background:rgba(139,92,246,.45)"></i>Partielle</span><span>4 dernières semaines</span></div>
+        <div class="legend" style="margin-top:10px"><span><i style="background:var(--chrome)"></i>Complète</span><span><i style="background:rgba(255,255,255,.28)"></i>Partielle</span><span>4 dernières semaines</span></div>
       </div>
       <div class="card"><h2>L'équipe aujourd'hui</h2>
         ${team.map(({ m, r: tr }) => `<div class="mrow">${avatar(m, "sm")}<span class="name grow">${esc(m.display_name)}</span>
@@ -965,7 +968,7 @@ function fbHTML(f, mineFb, compact = false) {
   const target = f.target_id ? member(f.target_id) : null;
   return `<div class="fb ${f.kind}"><p>${esc(f.content)}</p>
     <div class="row between tiny muted"><span class="row" style="gap:6px">
-      <span class="badge ${f.kind === "positif" ? "ok" : "warn"}">${f.kind === "positif" ? "👍 Positif" : "🎯 À bosser"}</span>
+      <span class="badge ${f.kind === "positif" ? "ok" : "warn"}">${f.kind === "positif" ? "Positif" : "À bosser"}</span>
       ${compact ? `<span>→ ${target ? esc(target.display_name) : "L'équipe"}</span>` : ""}
       <span>${new Date(f.created_at).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })}</span></span>
       ${mineFb ? `<button class="btn sm ghost" data-delfb="${f.id}" style="min-height:28px">Supprimer</button>` : ""}</div></div>`;
@@ -978,10 +981,10 @@ function bindFbDelete(el) {
 function openFeedbackForm(eventId = null) {
   const others = S.members.filter((m) => m.id !== S.me.id);
   openModal("Retour anonyme", `<div class="stack">
-    <div class="seg" id="kind"><button data-k="positif" class="on">👍 Positif</button><button data-k="a_ameliorer">🎯 À bosser</button></div>
+    <div class="seg" id="kind"><button data-k="positif" class="on">Positif</button><button data-k="a_ameliorer">À bosser</button></div>
     <label class="field">Pour<select class="input" id="tgt"><option value="">Toute l'équipe</option>${others.map((m) => `<option value="${m.id}">${esc(m.display_name)}</option>`).join("")}</select></label>
     <label class="field">Ton retour<textarea class="input" id="txt" maxlength="1000" placeholder="Sois précis et constructif : quoi, quand, et comment faire mieux."></textarea></label>
-    <p class="tiny muted" style="margin:0">🔒 Ton nom n'est jamais affiché dans l'appli, même pour les admins.</p>
+    <p class="tiny muted" style="margin:0">Ton nom n'est jamais affiché dans l'appli, même pour les admins.</p>
     <button class="btn primary block" id="send">Envoyer</button></div>`, (m, close) => {
     let kind = "positif";
     $("#kind", m).onclick = (e) => { const b = e.target.closest("[data-k]"); if (!b) return; kind = b.dataset.k; $$("[data-k]", m).forEach((x) => x.classList.toggle("on", x === b)); };
@@ -1012,7 +1015,7 @@ async function renderRetours(el) {
     <div class="row between wrap"><p class="small muted" style="margin:0;max-width:520px">Des retours francs entre coéquipiers, sans nom. Les retours sur un joueur ne sont visibles que par lui (et par l'auteur).</p>
       <button class="btn primary" id="fb">${icon("plus")} Donner un retour</button></div>
     <div class="grid halves">
-      <div class="card"><div class="card-title"><h2>Sur moi</h2><span class="row tiny"><span class="badge ok">${pos} 👍</span><span class="badge warn">${aboutMe.length - pos} 🎯</span></span></div>${block(aboutMe, "Pas encore de retour sur toi.")}</div>
+      <div class="card"><div class="card-title"><h2>Sur moi</h2><span class="row tiny"><span class="badge ok">${pos} positif${pos > 1 ? "s" : ""}</span><span class="badge warn">${aboutMe.length - pos} à bosser</span></span></div>${block(aboutMe, "Pas encore de retour sur toi.")}</div>
       <div class="card"><h2>Sur l'équipe</h2>${block(aboutTeam, "Pas encore de retour sur l'équipe.")}</div>
     </div>
     ${written.length ? `<div class="card"><h2>Mes retours envoyés</h2><p class="tiny muted" style="margin-top:-6px">Visibles seulement par toi.</p>${written.map((f) => fbHTML(f, true, true)).join("")}</div>` : ""}

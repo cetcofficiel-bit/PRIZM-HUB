@@ -1,6 +1,6 @@
 // PRIZM-HUB service worker : hors-ligne basique + notifications push
-const CACHE = "prizm-hub-v1";
-const SHELL = ["./", "index.html", "styles.css", "app.js", "config.js", "manifest.webmanifest",
+const CACHE = "prizm-hub-v2";
+const SHELL = ["./", "index.html", "styles.css", "app.js", "bg.js", "config.js", "manifest.webmanifest",
   "assets/logo.png", "assets/icon-192.png", "assets/icon-512.png", "assets/favicon.png"];
 
 self.addEventListener("install", (e) => {
