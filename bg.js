@@ -64,8 +64,10 @@ void main(){
     const w = Math.max(1, Math.round(innerWidth * SCALE)), h = Math.max(1, Math.round(innerHeight * SCALE));
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; gl.viewport(0, 0, w, h); }
   }
+  // Vitesse du mouvement (plus lente si l'appareil demande moins d'animations)
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const t0 = performance.now() - 40000;
+  const SPEED = reduce ? 0.8 : 3.2;
+  const t0 = performance.now() - 12000;
   let last = 0, raf = 0;
   function frame(now) {
     raf = requestAnimationFrame(frame);
@@ -73,14 +75,13 @@ void main(){
     last = now;
     resize();
     gl.uniform2f(uR, canvas.width, canvas.height);
-    gl.uniform1f(uT, (now - t0) / 1000);
+    gl.uniform1f(uT, ((now - t0) / 1000) * SPEED);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    if (reduce) cancelAnimationFrame(raf);
   }
   addEventListener("resize", resize);
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) cancelAnimationFrame(raf);
-    else if (!reduce) raf = requestAnimationFrame(frame);
+    else raf = requestAnimationFrame(frame);
   });
   raf = requestAnimationFrame(frame);
 })();
