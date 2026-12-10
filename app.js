@@ -140,10 +140,135 @@ function openModal(title, html, onMount) {
 // ============================================================
 //  Démarrage & connexion
 // ============================================================
+// ============================================================
+//  Interactions : compteurs animés, lumière au survol, glisser entre onglets,
+//  tirer pour rafraîchir, vibrations, célébration
+// ============================================================
+function haptic(ms = 12) { try { navigator.vibrate?.(ms); } catch (_) {} }
+
+// Les chiffres montent de 0 à leur valeur quand on arrive sur une page
+function animateCounters(root) {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  $$("[data-count]", root).forEach((el) => {
+    const target = parseFloat(el.dataset.count);
+    if (!isFinite(target)) return;
+    const dec = +(el.dataset.dec || 0), suf = el.dataset.suf || "";
+    const t0 = performance.now(), dur = 750;
+    const step = (now) => {
+      const p = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - p, 3);
+      el.textContent = (target * e).toFixed(dec).replace(".", dec ? "." : "") + suf;
+      if (p < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  });
+}
+const counter = (v, dec = 0, suf = "") => `<b data-count="${v}" data-dec="${dec}" data-suf="${suf}">${Number(v).toFixed(dec)}${suf}</b>`;
+
+// Lumière qui suit la souris sur les cartes (PC)
+function initSpotlight() {
+  document.addEventListener("pointermove", (e) => {
+    if (e.pointerType !== "mouse") return;
+    const c = e.target.closest?.(".card, .ev, .agent-card, .wev, .rank-row, .day-row");
+    if (!c) return;
+    const r = c.getBoundingClientRect();
+    c.style.setProperty("--mx", `${e.clientX - r.left}px`);
+    c.style.setProperty("--my", `${e.clientY - r.top}px`);
+  }, { passive: true });
+}
+
+// Glisser à gauche / à droite pour changer d'onglet (mobile)
+function initSwipeTabs() {
+  let sx = 0, sy = 0, st = 0, ok = false;
+  const blocked = (t) => t.closest?.(".chips, .avail-wrap, .table-wrap, .hour-grid, .modal-bg, input, textarea, select, .seg, .map-grid, .countdown");
+  document.addEventListener("touchstart", (e) => {
+    if (e.touches.length !== 1 || !S.me) { ok = false; return; }
+    const t = e.touches[0];
+    sx = t.clientX; sy = t.clientY; st = Date.now(); ok = !blocked(e.target);
+  }, { passive: true });
+  document.addEventListener("touchend", (e) => {
+    if (!ok) return;
+    const t = e.changedTouches[0], dx = t.clientX - sx, dy = t.clientY - sy;
+    if (Date.now() - st > 600 || Math.abs(dx) < 80 || Math.abs(dy) > 60) return;
+    const hash = location.hash || "#/";
+    if (hash.startsWith("#/event/")) { if (dx > 0) location.hash = "#/planning"; return; }
+    const keys = NAV.map(([h]) => h);
+    const cur = keys.findIndex((h) => (h === "#/" ? hash === "#/" || hash === "" : hash.startsWith(h)));
+    const next = cur + (dx < 0 ? 1 : -1);
+    if (cur < 0 || next < 0 || next >= keys.length) return;
+    S.swipeDir = dx < 0 ? "left" : "right";
+    haptic(8);
+    location.hash = keys[next];
+  }, { passive: true });
+}
+
+// Tirer vers le bas pour rafraîchir (mobile)
+function initPullToRefresh() {
+  const ind = document.createElement("div");
+  ind.className = "ptr";
+  ind.innerHTML = icon("refresh");
+  document.body.appendChild(ind);
+  let y0 = null, dy = 0;
+  document.addEventListener("touchstart", (e) => {
+    y0 = window.scrollY <= 0 && S.me && !$(".modal-bg") ? e.touches[0].clientY : null; dy = 0;
+  }, { passive: true });
+  document.addEventListener("touchmove", (e) => {
+    if (y0 == null) return;
+    dy = Math.max(0, e.touches[0].clientY - y0);
+    if (dy <= 0) return;
+    const p = Math.min(1, dy / 110);
+    ind.style.transform = `translate(-50%, ${Math.min(dy * 0.5, 70)}px) rotate(${p * 270}deg)`;
+    ind.style.opacity = String(p);
+    ind.classList.toggle("ready", p >= 1);
+  }, { passive: true });
+  document.addEventListener("touchend", async () => {
+    if (y0 == null) return;
+    const go = dy >= 110;
+    y0 = null;
+    if (go) {
+      haptic(15);
+      ind.classList.add("spinning");
+      await route();
+      ind.classList.remove("spinning");
+    }
+    ind.style.transform = ""; ind.style.opacity = "0"; ind.classList.remove("ready");
+  });
+}
+
+// Petite explosion de particules (routine terminée)
+function celebrate(fromEl) {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const r = fromEl?.getBoundingClientRect() || { left: innerWidth / 2, top: innerHeight / 2, width: 0, height: 0 };
+  const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  const cv = document.createElement("canvas");
+  cv.className = "confetti"; cv.width = innerWidth; cv.height = innerHeight;
+  document.body.appendChild(cv);
+  const ctx = cv.getContext("2d");
+  const parts = Array.from({ length: 70 }, () => {
+    const a = Math.random() * Math.PI * 2, v = 3 + Math.random() * 7;
+    return { x: cx, y: cy, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 4, s: 3 + Math.random() * 5, r: Math.random() * 6, c: ["#ffffff", "#d4d4d4", "#9a9a9a", "#8fd6b0"][Math.floor(Math.random() * 4)] };
+  });
+  const t0 = performance.now();
+  const frame = (now) => {
+    const t = now - t0;
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    parts.forEach((p) => {
+      p.x += p.vx; p.y += p.vy; p.vy += 0.25; p.vx *= 0.98; p.r += 0.1;
+      ctx.save(); ctx.globalAlpha = Math.max(0, 1 - t / 1100); ctx.translate(p.x, p.y); ctx.rotate(p.r);
+      ctx.fillStyle = p.c; ctx.fillRect(-p.s / 2, -p.s / 2, p.s, p.s * 0.6); ctx.restore();
+    });
+    if (t < 1100) requestAnimationFrame(frame); else cv.remove();
+  };
+  requestAnimationFrame(frame);
+  haptic([20, 40, 20]);
+}
+
 async function boot() {
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
   window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); S.installPrompt = e; });
   window.addEventListener("hashchange", () => { if (S.me) route(); });
+  initSpotlight();
+  initSwipeTabs();
+  initPullToRefresh();
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && S.me && (S.rtPending || Date.now() - S.lastRender > 60e3) && !$(".modal-bg")) { S.rtPending = false; route(); }
   });
@@ -347,7 +472,11 @@ async function route() {
   const changed = S.lastHash !== hash;
   S.lastHash = hash;
   view.classList.toggle("view-enter", changed);
+  view.classList.remove("from-left", "from-right");
+  if (changed && S.swipeDir) view.classList.add(S.swipeDir === "left" ? "from-right" : "from-left");
+  S.swipeDir = null;
   view.replaceChildren(box);
+  if (changed) animateCounters(view);
   S.lastRender = Date.now();
   view.classList.remove("stale");
   if (changed) window.scrollTo(0, 0);
@@ -378,6 +507,7 @@ function bindRsvp(el, after) {
     const b = e.target.closest("button[data-s]");
     if (!b) return;
     $$("button", box).forEach((x) => x.classList.toggle("on", x === b));
+    haptic();
     act(async () => { await setRsvp(box.dataset.rsvp, b.dataset.s); after?.(); }, b.dataset.s === "absent" ? "Absence notée" : "Réponse enregistrée");
   }));
 }
@@ -447,6 +577,7 @@ function bindCheckin(el, after) {
       if (b) {
         $$("[data-c]", box).forEach((x) => x.classList.toggle("on", x === b));
         $(".late", box).classList.toggle("hidden", b.dataset.c !== "retard");
+        haptic();
         act(async () => { await setCheckin(id, b.dataset.c); after?.(); }, b.dataset.c === "pret" ? "Prêt ✓" : "Retard noté");
       }
       if (l) {
@@ -479,7 +610,7 @@ function weekHTML(events, rsvps, ws, abs = []) {
       <div class="wd-body">${evs.map((e) => {
         const st = effStatus(rsvps, abs, S.me.id, e).status;
         return `<a class="wev ${e.cancelled ? "cancelled" : ""}" href="#/event/${e.id}"><span class="mono wtime">${fmtTime(e.starts_at)}</span><span class="wname">${esc(eventName(e))}</span><i class="dot ${st || "none"}"></i></a>`;
-      }).join("")}${away ? `<span class="wempty">Absent</span>` : (evs.length ? "" : '<span class="wempty">—</span>')}</div>
+      }).join("")}${away ? `<span class="wempty">Absent</span>` : (evs.length ? "" : `<button class="wadd" data-addday="${k}" aria-label="Ajouter un événement">${icon("plus")}</button>`)}</div>
     </div>`;
   }).join("")}</div>`;
 }
@@ -548,7 +679,7 @@ async function pageHome(el) {
         <a class="card routine-mini" href="#/progres/routine">
           <div class="row between"><h2 style="margin:0">Routine</h2><span class="small muted mono">${routine.items.length ? `${routine.todayDone}/${routine.items.length}` : "À créer"}</span></div>
           ${routine.items.length ? `<div class="progress" style="margin-top:14px"><div style="width:${pct}%"></div></div>
-            <div class="streak" style="margin-top:16px"><div class="num">${routine.streak}</div><div class="muted small">jour${routine.streak > 1 ? "s" : ""}<br>d'affilée</div></div>` : ""}
+            <div class="streak" style="margin-top:16px"><div class="num" data-count="${routine.streak}">${routine.streak}</div><div class="muted small">jour${routine.streak > 1 ? "s" : ""}<br>d'affilée</div></div>` : ""}
         </a>
 
         ${later.length ? `<div class="card"><div class="card-title"><h2>Ensuite</h2><a class="tiny muted" href="#/planning">Tout voir</a></div>
@@ -561,7 +692,7 @@ async function pageHome(el) {
         </div>
 
         <div class="card desk-only"><div class="card-title"><h2>Présence</h2><span class="tiny muted">30 jours</span></div>
-          ${recent30.length ? presence.map(({ m, pct: p }) => `<div class="bar-row"><span class="grow ellipsis">${esc(m.display_name)}</span>
+          ${recent30.length ? presence.map(({ m, pct: p }) => `<div class="bar-row clickable" data-player="${m.id}"><span class="grow ellipsis">${esc(m.display_name)}</span>
             <div class="bar"><div style="width:${p ?? 0}%"></div></div><span class="mono tiny muted" style="width:36px;text-align:right">${p ?? "—"}%</span></div>`).join("")
           : '<div class="muted small">Pas encore d\'historique.</div>'}
         </div>
@@ -578,6 +709,8 @@ async function pageHome(el) {
   $("[data-week]", el)?.addEventListener("click", () => { S.planTab = "semaine"; S.weekOffset = 0; });
   $$("[data-new]", el).forEach((b) => b.addEventListener("click", (e) => { e.preventDefault(); openEventForm(); }));
   bindPushNotice(el);
+  bindPlayerLinks(el);
+  bindWeekAdd(el);
   if (next) {
     const cd = $("#cd", el);
     const tick = () => {
@@ -589,6 +722,16 @@ async function pageHome(el) {
     tick();
     S.timers.push(setInterval(tick, 1000));
   }
+}
+function bindPlayerLinks(el) {
+  $$("[data-player]", el).forEach((b) => b.addEventListener("click", (e) => {
+    if (e.target.closest("[data-manage]")) return;
+    S.statsMember = b.dataset.player; S.statsFilter = {};
+    location.hash = "#/progres/stats";
+  }));
+}
+function bindWeekAdd(el) {
+  $$("[data-addday]", el).forEach((b) => b.onclick = (e) => { e.preventDefault(); openEventForm(null, { date: b.dataset.addday }); });
 }
 function relTime(d) {
   const m = Math.round((Date.now() - new Date(d)) / 60e3);
@@ -640,6 +783,7 @@ async function pagePlanning(el) {
     : `<div class="card empty"><b>${tab === "avenir" ? "Rien de prévu" : "Rien pour l'instant"}</b></div>`}
     <button class="fab" id="fab" aria-label="Nouvel événement">${icon("plus")}</button>`;
   $$("[data-tab]", el).forEach((b) => b.onclick = () => { S.planTab = b.dataset.tab; route(); });
+  bindWeekAdd(el);
   $$("[data-wk]", el).forEach((b) => b.onclick = () => { const v = +b.dataset.wk; S.weekOffset = v === 0 ? 0 : S.weekOffset + v; route(); });
   bindRsvp(el, () => setTimeout(route, 300));
   $("#new", el).onclick = () => openEventForm();
@@ -952,7 +1096,7 @@ function openDayEditor(w, mine) {
       $("#sum", m).textContent = r.length ? `Dispo : ${r.map(rangeLabel).join(", ")}` : "Pas dispo ce jour-là";
     };
     refresh();
-    $$("[data-h]", m).forEach((b) => b.onclick = () => { const h = +b.dataset.h; sel.has(h) ? sel.delete(h) : sel.add(h); refresh(); });
+    $$("[data-h]", m).forEach((b) => b.onclick = () => { haptic(8); const h = +b.dataset.h; sel.has(h) ? sel.delete(h) : sel.add(h); refresh(); });
     $$("[data-p]", m).forEach((b) => b.onclick = () => { sel.clear(); PRESETS[+b.dataset.p][1].forEach((h) => sel.add(h)); refresh(); });
     $$("[data-copy]", m).forEach((b) => b.onclick = () => { const d = +b.dataset.copy; copyTo.has(d) ? copyTo.delete(d) : copyTo.add(d); b.classList.toggle("on", copyTo.has(d)); });
     $("#save", m).onclick = () => act(async () => {
@@ -1075,22 +1219,52 @@ function agentIcon(A, name, cls = "") {
 }
 const mapBg = (A, name) => { const m = mapOf(A, name); return m.banner ? `style="--bg:url('${esc(m.banner)}')"` : ""; };
 
-function acsChart(list) {
+function acsChart(list, A) {
   const pts = list.filter((s) => s.acs != null).slice().reverse();
   if (pts.length < 2) return '<div class="muted small">Pas assez de parties.</div>';
-  const W = 600, H = 150, P = 8;
+  const W = 600, H = 160, P = 10;
   const max = Math.max(...pts.map((p) => p.acs)) * 1.1, min = Math.min(...pts.map((p) => p.acs)) * 0.85;
   const x = (i) => P + (i / (pts.length - 1)) * (W - 2 * P), y = (v) => H - P - ((v - min) / (max - min || 1)) * (H - 2 * P);
   const line = pts.map((p, i) => `${x(i).toFixed(1)},${y(p.acs).toFixed(1)}`).join(" ");
   const avg = pts.reduce((a, p) => a + p.acs, 0) / pts.length;
-  return `<svg class="chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
-    <defs><linearGradient id="fillA" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".22"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient></defs>
-    <line x1="0" x2="${W}" y1="${y(avg)}" y2="${y(avg)}" stroke="rgba(255,255,255,.18)" stroke-dasharray="4 6" vector-effect="non-scaling-stroke"/>
-    <polygon points="${x(0)},${H} ${line} ${x(pts.length - 1)},${H}" fill="url(#fillA)"/>
-    <polyline points="${line}" fill="none" stroke="#f4f4f4" stroke-width="2.5" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
-  </svg>
-  <div class="chart-dots">${pts.map((p) => `<i class="${p.won ? "w" : p.won === false ? "l" : ""}" title="${p.acs} ACS"></i>`).join("")}</div>
-  <div class="row between tiny muted" style="margin-top:6px"><span>Ancienne</span><span>Moyenne ${Math.round(avg)}</span><span>Récente</span></div>`;
+  return `<div class="chart-wrap">
+    <svg class="chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+      <defs><linearGradient id="fillA" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".2"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient></defs>
+      <line x1="0" x2="${W}" y1="${y(avg)}" y2="${y(avg)}" stroke="rgba(255,255,255,.18)" stroke-dasharray="4 6" vector-effect="non-scaling-stroke"/>
+      <polygon points="${x(0)},${H} ${line} ${x(pts.length - 1)},${H}" fill="url(#fillA)"/>
+      <polyline class="chart-line" points="${line}" fill="none" stroke="#f4f4f4" stroke-width="2.5" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+    </svg>
+    ${pts.map((p, i) => `<button class="cdot ${p.won ? "w" : p.won === false ? "l" : ""}" style="left:${(x(i) / W) * 100}%;top:${(y(p.acs) / H) * 100}%" data-match="${esc(p.match_id)}"
+      data-tip="${esc(`${p.acs} ACS · ${p.agent || "?"} · ${p.map || "?"} · ${p.won ? "Victoire" : p.won === false ? "Défaite" : ""}`)}" aria-label="Partie"></button>`).join("")}
+    <div class="ctip hidden"></div>
+  </div>
+  <div class="row between tiny muted" style="margin-top:8px"><span>Plus ancienne</span><span>Moyenne ${Math.round(avg)}</span><span>Plus récente</span></div>`;
+}
+function bindChart(el) {
+  const wrap = $(".chart-wrap", el); if (!wrap) return;
+  const tip = $(".ctip", wrap);
+  const show = (d) => { tip.textContent = d.dataset.tip; tip.classList.remove("hidden"); tip.style.left = d.style.left; tip.style.top = d.style.top; $$(".cdot", wrap).forEach((x) => x.classList.toggle("hot", x === d)); };
+  $$(".cdot", wrap).forEach((d) => {
+    d.addEventListener("pointerenter", () => show(d));
+    d.addEventListener("focus", () => show(d));
+  });
+  wrap.addEventListener("pointerleave", () => { tip.classList.add("hidden"); $$(".cdot", wrap).forEach((x) => x.classList.remove("hot")); });
+}
+function openMatchSheet(s, A) {
+  const a = agentOf(A, s.agent), m = mapOf(A, s.map);
+  const kd = s.deaths ? (s.kills / s.deaths).toFixed(2) : s.kills;
+  openModal(s.map || "Partie", `
+    <div class="match-sheet ${s.won ? "w" : s.won === false ? "l" : ""}" ${m.splash || m.banner ? `style="--bg:url('${esc(m.splash || m.banner)}')"` : ""}>
+      <div class="ms-top">${agentIcon(A, s.agent, "lg")}<div><b>${esc(s.agent || "?")}</b><div class="tiny muted">${a.role ? (ROLE_FR[a.role] || a.role) : ""}</div></div></div>
+      <div class="ms-score"><b>${s.rounds_won ?? "?"}–${s.rounds_lost ?? "?"}</b><span>${s.won ? "Victoire" : s.won === false ? "Défaite" : ""}</span></div>
+    </div>
+    <div class="stat-grid" style="margin-top:12px">
+      <div class="stat"><b>${s.kills}/${s.deaths}/${s.assists}</b><span>K/D/A</span><small>kills / morts / assists</small></div>
+      <div class="stat"><b>${s.acs ?? "—"}</b><span>ACS</span><small>score moyen / round</small></div>
+      <div class="stat"><b>${kd}</b><span>K/D</span><small>kills par mort</small></div>
+      <div class="stat"><b>${s.hs_pct ?? "—"}%</b><span>HS</span><small>tirs à la tête</small></div>
+    </div>
+    <div class="tiny muted" style="margin-top:14px;text-align:center">${modeFr(s.mode)} · ${new Date(s.played_at).toLocaleString("fr-FR", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })}</div>`);
 }
 
 async function renderStats(el) {
@@ -1105,11 +1279,14 @@ async function renderStats(el) {
   const players = S.members.filter((m) => m.status !== "staff");
   if (!S.statsMember || !member(S.statsMember)) S.statsMember = S.me.id;
   const sel = member(S.statsMember);
-  const mine = pool.filter((s) => s.member_id === sel.id).slice(0, 20);
+  if (S.statsFilterFor !== sel.id) { S.statsFilter = {}; S.statsFilterFor = sel.id; }
+  const F = S.statsFilter || (S.statsFilter = {});
+  const base = pool.filter((s) => s.member_id === sel.id).slice(0, 20);
+  const mine = base.filter((s) => (!F.agent || s.agent === F.agent) && (!F.map || s.map === F.map));
   const sm = summarize(mine);
-  const agents = groupBy(mine, "agent");
-  const maps = groupBy(mine, "map");
-  const main = agents[0]?.key;
+  const agents = groupBy(base.filter((s) => !F.map || s.map === F.map), "agent");
+  const maps = groupBy(base.filter((s) => !F.agent || s.agent === F.agent), "map");
+  const main = F.agent || agents[0]?.key;
   const mainA = agentOf(A, main);
   const team = players.map((m) => {
     const list = pool.filter((x) => x.member_id === m.id).slice(0, 20);
@@ -1122,7 +1299,7 @@ async function renderStats(el) {
     return acc;
   }, {})).sort((a, b) => b.n - a.n);
 
-  const statTile = (label, value, hint) => `<div class="stat"><b>${value}</b><span>${label}</span><small>${hint}</small></div>`;
+  const statTile = (label, valueHTML, hint) => `<div class="stat">${valueHTML}<span>${label}</span><small>${hint}</small></div>`;
 
   el.innerHTML = `<div class="stack">
     ${!keySet ? `<div class="notice warn">${icon("info")}<div><b>Stats auto pas encore branchées</b><p>${S.me.is_admin ? "Ajoute la clé HenrikDev dans Équipe." : "Un admin doit ajouter la clé HenrikDev."}</p></div></div>` : ""}
@@ -1132,6 +1309,7 @@ async function renderStats(el) {
       <button class="btn icon" id="sync" title="Mettre à jour">${icon("refresh")}</button>
     </div>
 
+    ${F.agent || F.map ? `<div class="chips">${F.agent ? `<button class="chip on" data-clear="agent">${agentIcon(A, F.agent, "xs")}${esc(F.agent)} ${icon("x", "xs")}</button>` : ""}${F.map ? `<button class="chip on" data-clear="map">${esc(F.map)} ${icon("x", "xs")}</button>` : ""}<span class="tiny muted" style="align-self:center">${mine.length} partie${mine.length > 1 ? "s" : ""}</span></div>` : ""}
     ${!sel.riot_name ? `<div class="card empty"><b>Pas de Riot ID</b>${sel.id === S.me.id ? 'Ajoute ton Riot ID dans <a href="#/equipe" style="text-decoration:underline">Équipe → Mon profil</a>.' : `${esc(sel.display_name)} n'a pas encore mis son Riot ID.`}</div>`
     : !sm ? `<div class="card empty"><b>Aucune partie</b>Appuie sur ${icon("refresh", "xs")} pour récupérer les 10 dernières.</div>`
     : `
@@ -1144,36 +1322,36 @@ async function renderStats(el) {
         <div class="form-strip">${mine.slice(0, 10).map((s) => `<i class="${s.won ? "w" : s.won === false ? "l" : ""}"></i>`).join("")}</div>
       </div>
       <div class="stat-grid">
-        ${statTile("ACS", sm.acs, "score moyen / round")}
-        ${statTile("K/D", sm.kd, "kills par mort")}
-        ${statTile("HS", `${sm.hs}%`, "tirs à la tête")}
-        ${statTile("Victoires", `${sm.wr}%`, `${sm.wins} sur ${sm.n} parties`)}
+        ${statTile("ACS", counter(sm.acs), "score moyen / round")}
+        ${statTile("K/D", counter(sm.kd, 2), "kills par mort")}
+        ${statTile("HS", counter(sm.hs, 1, "%"), "tirs à la tête")}
+        ${statTile("Victoires", counter(sm.wr, 0, "%"), `${sm.wins} sur ${sm.n} parties`)}
       </div>
     </div>
 
-    <div class="card"><div class="card-title"><h2>Évolution de l'ACS</h2><span class="tiny muted"><i class="legend-dot w"></i>victoire <i class="legend-dot l"></i>défaite</span></div>${acsChart(mine)}</div>
+    <div class="card"><div class="card-title"><h2>Évolution de l'ACS</h2><span class="tiny muted"><i class="legend-dot w"></i>victoire <i class="legend-dot l"></i>défaite</span></div>${acsChart(mine, A)}</div>
 
-    <div class="card"><div class="card-title"><h2>Agents</h2><span class="tiny muted">${mine.length} parties</span></div>
-      <div class="agent-grid">${agents.slice(0, 6).map((g) => `<div class="agent-card">
+    <div class="card"><div class="card-title"><h2>Agents</h2><span class="tiny muted">Touche pour filtrer</span></div>
+      <div class="agent-grid">${agents.slice(0, 6).map((g) => `<button class="agent-card ${F.agent === g.key ? "on" : ""}" data-fagent="${esc(g.key)}">
         ${agentIcon(A, g.key, "lg")}
         <div class="grow"><b>${esc(g.key)}</b><div class="tiny muted">${g.list.length} partie${g.list.length > 1 ? "s" : ""} · ${g.sm.wr}% V</div></div>
-        <div class="ac-stats"><span><b>${g.sm.acs}</b> ACS</span><span><b>${g.sm.kd}</b> K/D</span></div></div>`).join("")}</div>
+        <div class="ac-stats"><span><b>${g.sm.acs}</b> ACS</span><span><b>${g.sm.kd}</b> K/D</span></div></button>`).join("")}</div>
     </div>
 
-    <div class="card"><h2>Maps</h2>
-      <div class="map-grid">${maps.slice(0, 6).map((g) => `<div class="map-card" ${mapBg(A, g.key)}>
+    <div class="card"><div class="card-title"><h2>Maps</h2><span class="tiny muted">Touche pour filtrer</span></div>
+      <div class="map-grid">${maps.slice(0, 6).map((g) => `<button class="map-card ${F.map === g.key ? "on" : ""}" data-fmap="${esc(g.key)}" ${mapBg(A, g.key)}>
         <div class="mc-name">${esc(g.key)}</div>
         <div class="mc-rec"><b>${g.sm.wins}V ${g.list.length - g.sm.wins}D</b><span>${g.sm.wr}%</span></div>
-        <div class="mc-bar"><div style="width:${g.sm.wr}%"></div></div></div>`).join("")}</div>
+        <div class="mc-bar"><div style="width:${g.sm.wr}%"></div></div></button>`).join("")}</div>
     </div>
 
     <div class="card"><h2>Dernières parties</h2>
-      <div class="matches">${mine.slice(0, 10).map((s) => `<div class="match ${s.won ? "w" : s.won === false ? "l" : ""}" ${mapBg(A, s.map)}>
+      <div class="matches">${mine.slice(0, 10).map((s) => `<button class="match ${s.won ? "w" : s.won === false ? "l" : ""}" data-match="${esc(s.match_id)}" ${mapBg(A, s.map)}>
         ${agentIcon(A, s.agent)}
         <div class="m-main"><b>${esc(s.map || "—")}</b><span class="tiny muted">${modeFr(s.mode)} · ${new Date(s.played_at).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })}</span></div>
         <div class="m-score"><b>${s.rounds_won ?? "?"}–${s.rounds_lost ?? "?"}</b><span>${s.won ? "Victoire" : s.won === false ? "Défaite" : ""}</span></div>
         <div class="m-stats"><span><b>${s.kills}/${s.deaths}/${s.assists}</b>K/D/A</span><span><b>${s.acs ?? "—"}</b>ACS</span><span class="desk-inline"><b>${s.hs_pct ?? "—"}%</b>HS</span></div>
-      </div>`).join("")}</div>
+      </button>`).join("")}</div>
     </div>`}
 
     ${team.length ? `<div class="card"><div class="card-title"><h2>Classement de l'équipe</h2><span class="tiny muted">20 dernières parties</span></div>
@@ -1190,7 +1368,13 @@ async function renderStats(el) {
         <div class="mc-bar"><div style="width:${Math.round((p.w / p.n) * 100)}%"></div></div></div>`).join("")}</div></div>` : ""}
   </div>`;
 
-  $$("[data-m]", el).forEach((b) => b.onclick = () => { S.statsMember = b.dataset.m; route(); });
+  $$("[data-m]", el).forEach((b) => b.onclick = () => { haptic(8); S.statsMember = b.dataset.m; route(); });
+  $$("[data-fagent]", el).forEach((b) => b.onclick = () => { haptic(8); F.agent = F.agent === b.dataset.fagent ? null : b.dataset.fagent; route(); });
+  $$("[data-fmap]", el).forEach((b) => b.onclick = () => { haptic(8); F.map = F.map === b.dataset.fmap ? null : b.dataset.fmap; route(); });
+  $$("[data-clear]", el).forEach((b) => b.onclick = () => { F[b.dataset.clear] = null; route(); });
+  $$("[data-match]", el).forEach((b) => b.onclick = () => { const m = base.find((x) => x.match_id === b.dataset.match); if (m) openMatchSheet(m, A); });
+  bindChart(el);
+  setTimeout(() => animateCounters(el), 30);
   $$("[data-mode]", el).forEach((b) => b.onclick = () => { S.statsMode = b.dataset.mode; route(); });
   $("#sync", el).onclick = async (ev) => {
     const b = ev.currentTarget; b.disabled = true; b.classList.add("spin");
@@ -1263,11 +1447,14 @@ async function renderRoutine(el) {
   $$("[data-item] .box", el).forEach((b) => b.onclick = () => {
     const row = b.closest("[data-item]"), id = row.dataset.item, done = row.classList.contains("done");
     row.classList.toggle("done");
+    haptic();
+    const allDone = !done && $$("[data-item]", el).every((x) => x.classList.contains("done"));
+    if (allDone) celebrate(b);
     act(async () => {
       if (done) ok(await sb.from("ph_routine_logs").delete().eq("item_id", id).eq("day", todayKey()));
       else ok(await sb.from("ph_routine_logs").insert({ item_id: id, member_id: S.me.id, day: todayKey() }));
-      route();
-    });
+      setTimeout(route, allDone ? 900 : 0);
+    }, allDone ? "Routine terminée 🔥" : undefined);
   });
   const addItem = (label, detail = null) => act(async () => {
     if (!label) throw new Error("Écris un exercice");
@@ -1385,7 +1572,7 @@ async function pageEquipe(el) {
               const n = ns.get(m.id);
               const bell = n?.devices ? `<span class="notif-ok" title="${n.devices} appareil(s)${n.last_ok ? ` · dernier rappel reçu ${relTime(n.last_ok)}` : ""}">${icon("bell")}</span>`
                 : `<span class="notif-off" title="Rappels pas activés">${icon("bellOff")}</span>`;
-              return `<div class="mrow">${avatar(m)}
+              return `<div class="mrow clickable" data-player="${m.id}">${avatar(m)}
               <div class="grow"><div class="name">${esc(m.display_name)} ${m.is_admin ? '<span class="badge prism" style="margin-left:4px">Admin</span>' : ""}</div>
               <div class="tiny muted">${[m.ingame_role, m.riot_name ? `${m.riot_name}#${m.riot_tag}` : null].filter(Boolean).map(esc).join(" · ") || "—"}</div></div>
               ${bell}
@@ -1441,6 +1628,7 @@ async function pageEquipe(el) {
     </div>`;
 
   bindCopy(el);
+  bindPlayerLinks(el);
   $("#saveP", el).onclick = () => act(async () => {
     const rv = $("#riot", el).value.trim();
     let riot_name = null, riot_tag = null;
