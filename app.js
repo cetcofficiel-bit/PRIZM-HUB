@@ -189,6 +189,7 @@ async function syncDiscordProfile() {
 
 function renderLogin() {
   clearTimers();
+  document.body.classList.remove("in-app");
   $("#app").innerHTML = `<div class="auth"><div class="auth-card">
     <span class="logo-chrome" role="img" aria-label="PRIZM"></span>
     <div class="hub">Hub</div>
@@ -206,6 +207,7 @@ function renderLogin() {
 
 function renderJoin() {
   clearTimers();
+  document.body.classList.remove("in-app");
   const { name, avatar: a } = discordMeta();
   $("#app").innerHTML = `<div class="auth"><div class="auth-card">
     <span class="logo-chrome" role="img" aria-label="PRIZM"></span>
@@ -216,7 +218,6 @@ function renderJoin() {
         <input class="input code-input" id="code" maxlength="6" autocomplete="off" autocapitalize="characters" placeholder="······">
       </label>
       <button class="btn primary block" id="join">Rejoindre PRIZM</button>
-      <p class="tiny muted" style="margin:0">Le code est dans l'onglet Équipe de PRIZM-HUB d'un membre déjà inscrit.</p>
     </div>
     <button class="btn ghost sm" id="out" style="margin-top:14px">Pas le bon compte ? Se déconnecter</button>
   </div></div>`;
@@ -248,6 +249,7 @@ const NAV = [
   ["#/equipe", "users", "Équipe"],
 ];
 function renderShell() {
+  document.body.classList.add("in-app");
   $("#app").innerHTML = `<div class="shell">
     <header class="topbar"><span class="logo-chrome" role="img" aria-label="PRIZM"></span><span class="hub">Hub</span><span class="spacer"></span>
       <a href="#/equipe" aria-label="Mon profil">${avatar(S.me)}</a></header>
@@ -330,14 +332,19 @@ function countsHTML(rs) {
   const c = counts(rs);
   return `<div class="counts"><span><i class="dot present"></i>${c.present}</span><span><i class="dot peut_etre"></i>${c.peut_etre}</span><span><i class="dot absent"></i>${c.absent}</span></div>`;
 }
-function evRow(e, rs) {
+function evRow(e, rs, quick = false) {
   const mine = rs.find((r) => r.member_id === S.me.id)?.status;
-  return `<a class="ev tc-${e.type} ${e.cancelled ? "cancelled" : ""}" href="#/event/${e.id}">
-    <div class="time mono">${fmtTime(e.starts_at)}<small>${e.ends_at ? fmtTime(e.ends_at) : ""}</small></div>
-    <div class="grow"><div class="title">${esc(eventName(e))}</div>
-      <div class="meta"><span class="badge t-${e.type}">${TYPES[e.type]}</span>${e.cancelled ? '<span class="badge bad">Annulé</span>' : ""}${e.map ? `<span>${esc(e.map)}</span>` : ""}${e.score_us != null ? `<span class="${e.score_us > e.score_them ? "w" : "l"}">${e.score_us}–${e.score_them}</span>` : ""}</div></div>
-    <div class="stack" style="gap:6px;align-items:flex-end">${countsHTML(rs)}<span class="row tiny muted" style="gap:5px">Moi <i class="dot ${mine || "none"}"></i></span></div>
-  </a>`;
+  const present = rs.filter((r) => r.status === "present").length;
+  const sub = [eventName(e) === TYPES[e.type] ? null : TYPES[e.type], e.map, e.score_us != null ? `${e.score_us}–${e.score_them}` : null].filter(Boolean).map(esc).join(" · ");
+  const right = quick && !mine && !e.cancelled
+    ? `<div class="quick" data-rsvp="${e.id}" aria-label="Répondre">
+        <button data-s="present" title="Présent">${icon("check")}</button><button data-s="peut_etre" title="Peut-être">${icon("maybe")}</button><button data-s="absent" title="Absent">${icon("x")}</button></div>`
+    : `<div class="ev-right">${e.cancelled ? '<span class="tiny muted">Annulé</span>' : `<span class="tiny muted mono">${present} ${icon("check", "xs")}</span>`}<i class="dot ${mine || "none"}" title="${mine ? RSVP[mine] : "Pas répondu"}"></i></div>`;
+  return `<div class="ev ${e.cancelled ? "cancelled" : ""}">
+    <a class="ev-link" href="#/event/${e.id}"><div class="time mono">${fmtTime(e.starts_at)}</div>
+      <div class="grow"><div class="title">${esc(eventName(e))}</div><div class="meta">${sub}</div></div></a>
+    ${right}
+  </div>`;
 }
 
 // ============================================================
@@ -353,45 +360,33 @@ async function pageHome(el) {
   const rsOf = (id) => rsvps.filter((r) => r.event_id === id);
   const myStatus = (id) => rsvps.find((r) => r.event_id === id && r.member_id === S.me.id)?.status;
   const next = events[0];
-  const pending = events.filter((e) => !myStatus(e.id) && e !== next).slice(0, 6);
-  const later = events.slice(1, 6);
+  const later = events.slice(1, 5);
   const first = S.me.display_name.split(/\s+/)[0];
+  const pct = routine.items.length ? Math.round((routine.todayDone / routine.items.length) * 100) : 0;
 
   el.innerHTML = `
-    <div class="page-head"><div><div class="kicker">PRIZM-HUB</div><h1>Salut ${esc(first)}</h1></div>
-      <a class="btn primary sm" href="#/planning" data-new>${icon("plus")} Event</a></div>
+    <div class="page-head"><h1>Salut ${esc(first)}</h1>
+      <button class="btn icon" data-new aria-label="Nouvel événement">${icon("plus")}</button></div>
     <div class="stack">
       ${await pushNoticeHTML()}
       ${next ? `
-      <div class="card hero cut">
-        <div class="row between"><span class="badge t-${next.type}">${TYPES[next.type]}</span><span class="tiny muted">Prochain événement</span></div>
-        <h2 style="font-size:1.45rem;margin-top:12px">${esc(eventName(next))}</h2>
-        <div class="muted" style="margin-top:4px">${relDay(next.starts_at)} · ${fmtTime(next.starts_at)}${next.map ? ` · ${esc(next.map)}` : ""}</div>
+      <div class="card hero">
+        <a href="#/event/${next.id}" class="block-link">
+          <div class="tiny muted">${relDay(next.starts_at)} · ${fmtTime(next.starts_at)}${next.map ? ` · ${esc(next.map)}` : ""}</div>
+          <h2 class="hero-title">${esc(eventName(next))}</h2>
+        </a>
         <div class="countdown" id="cd"></div>
         ${rsvpButtons(next.id, myStatus(next.id))}
-        <div class="row between" style="margin-top:14px">${countsHTML(rsOf(next.id))}<a class="btn sm ghost" href="#/event/${next.id}">Détails →</a></div>
       </div>` : `
-      <div class="card hero cut empty"><b>Rien de prévu</b>Aucun pracc ni match dans les 3 prochaines semaines.<br><br>
-        <button class="btn primary" data-new>${icon("plus")} Créer un événement</button></div>`}
+      <div class="card empty"><b>Rien de prévu</b><br><button class="btn primary" data-new>${icon("plus")} Créer un événement</button></div>`}
 
-      ${pending.length ? `<div class="card"><div class="card-title"><h2>À toi de répondre</h2><span class="badge warn">${pending.length}</span></div>
-        ${pending.map((e) => `<div class="stack" style="gap:8px;padding:10px 0;border-bottom:1px solid var(--line)">
-          <a class="row between" href="#/event/${e.id}"><div><b>${esc(eventName(e))}</b><div class="tiny muted">${relDay(e.starts_at)} · ${fmtTime(e.starts_at)}</div></div><span class="badge t-${e.type}">${TYPES[e.type]}</span></a>
-          ${rsvpButtons(e.id, null)}</div>`).join("")}</div>` : ""}
+      ${later.length ? `<div class="card"><div class="card-title"><h2>Ensuite</h2><a class="tiny muted" href="#/planning">Tout voir</a></div>
+        ${later.map((e) => evRow(e, rsOf(e.id), true)).join("")}</div>` : ""}
 
-      <div class="grid two">
-        <div class="card"><div class="card-title"><h2>À venir</h2><a class="tiny muted" href="#/planning">Tout voir →</a></div>
-          ${later.length ? later.map((e) => evRow(e, rsOf(e.id))).join("") : '<div class="muted small">Rien d\'autre pour l\'instant.</div>'}
-        </div>
-        <a class="card" href="#/progres/routine" style="display:block">
-          <div class="card-title"><h2>Routine du jour</h2>${icon("flame", "flame")}</div>
-          ${routine.items.length ? `
-            <div class="streak"><div class="num prism-text">${routine.streak}</div><div class="muted small">jour${routine.streak > 1 ? "s" : ""} d'affilée<br>routine complète</div></div>
-            <div style="margin:14px 0 6px" class="row between small"><span>Aujourd'hui</span><b class="mono">${routine.todayDone}/${routine.items.length}</b></div>
-            <div class="progress"><div style="width:${Math.round((routine.todayDone / routine.items.length) * 100)}%"></div></div>`
-          : '<div class="muted small">Crée ta routine d\'entraînement (aim, DM, range…) et coche-la chaque jour.</div>'}
-        </a>
-      </div>
+      <a class="card routine-mini" href="#/progres/routine">
+        <div class="row between"><h2 style="margin:0">Routine</h2><span class="small muted mono">${routine.items.length ? `${routine.todayDone}/${routine.items.length}` : "À créer"}${routine.streak ? ` · ${icon("flame", "xs")} ${routine.streak} j` : ""}</span></div>
+        ${routine.items.length ? `<div class="progress" style="margin-top:12px"><div style="width:${pct}%"></div></div>` : ""}
+      </a>
     </div>`;
 
   bindRsvp(el, () => setTimeout(route, 300));
@@ -403,7 +398,7 @@ async function pageHome(el) {
       const ms = new Date(next.starts_at) - Date.now();
       if (ms <= 0) { cd.innerHTML = `<div style="min-width:auto;padding:10px 16px"><b style="font-size:1.1rem">En cours</b></div>`; return; }
       const d = Math.floor(ms / 864e5), h = Math.floor(ms / 3600e3) % 24, m = Math.floor(ms / 60e3) % 60, s = Math.floor(ms / 1e3) % 60;
-      cd.innerHTML = (d ? `<div><b>${d}</b><span>jours</span></div>` : "") + `<div><b>${pad(h)}</b><span>h</span></div><div><b>${pad(m)}</b><span>min</span></div>` + (d ? "" : `<div><b>${pad(s)}</b><span>sec</span></div>`);
+      cd.innerHTML = (d ? `<div><b>${d}</b><span>j</span></div>` : "") + `<div><b>${pad(h)}</b><span>h</span></div><div><b>${pad(m)}</b><span>min</span></div>` + (d ? "" : `<div><b>${pad(s)}</b><span>s</span></div>`);
     };
     tick();
     S.timers.push(setInterval(tick, 1000));
@@ -427,18 +422,16 @@ async function pagePlanning(el) {
   events.forEach((e) => { const k = dayKey(e.starts_at); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(e); });
 
   el.innerHTML = `
-    <div class="page-head"><div><div class="kicker">Praccs · matchs · tournois · calls</div><h1>Planning</h1></div>
-      <button class="btn primary" id="new">${icon("plus")} Nouveau</button></div>
-    <div class="row between wrap" style="margin-bottom:16px">
-      <div class="seg"><button data-tab="avenir" class="${S.planTab === "avenir" ? "on" : ""}">À venir</button><button data-tab="passes" class="${S.planTab === "passes" ? "on" : ""}">Passés</button></div>
-      <div class="legend"><span class="row" style="gap:6px"><span class="dot present"></span>présent</span><span class="row" style="gap:6px"><span class="dot peut_etre"></span>peut-être</span><span class="row" style="gap:6px"><span class="dot absent"></span>absent</span></div>
-    </div>
+    <div class="page-head"><h1>Planning</h1>
+      <button class="btn primary desk-only" id="new">${icon("plus")} Nouveau</button></div>
+    <div class="seg" style="margin-bottom:18px"><button data-tab="avenir" class="${S.planTab === "avenir" ? "on" : ""}">À venir</button><button data-tab="passes" class="${S.planTab === "passes" ? "on" : ""}">Passés</button></div>
     ${events.length ? [...groups].map(([k, evs]) => `
       <div class="day-group"><div class="day-label ${k === todayKey() ? "today" : ""}">${relDay(evs[0].starts_at)}</div>
-        ${evs.map((e) => evRow(e, rsvps.filter((r) => r.event_id === e.id))).join("")}</div>`).join("")
-    : `<div class="card empty"><b>${S.planTab === "avenir" ? "Aucun événement prévu" : "Pas encore d'historique"}</b>${S.planTab === "avenir" ? "Ajoute un pracc, un match ou un call avec le bouton +." : "Les événements passés apparaîtront ici."}</div>`}
+        ${evs.map((e) => evRow(e, rsvps.filter((r) => r.event_id === e.id), S.planTab === "avenir")).join("")}</div>`).join("")
+    : `<div class="card empty"><b>${S.planTab === "avenir" ? "Rien de prévu" : "Rien pour l'instant"}</b></div>`}
     <button class="fab" id="fab" aria-label="Nouvel événement">${icon("plus")}</button>`;
   $$("[data-tab]", el).forEach((b) => b.onclick = () => { S.planTab = b.dataset.tab; route(); });
+  bindRsvp(el, () => setTimeout(route, 300));
   $("#new", el).onclick = () => openEventForm();
   $("#fab", el).onclick = () => openEventForm();
 }
@@ -468,29 +461,28 @@ async function pageEvent(el, id) {
     const r = st(m.id);
     return `<div class="mrow">${avatar(m, "sm")}<div class="grow"><span class="name">${esc(m.display_name)}</span>${m.id === S.me.id ? ' <span class="tiny muted">(toi)</span>' : ""}
       ${r?.comment ? `<div class="tiny muted">« ${esc(r.comment)} »</div>` : ""}</div>
-      <span class="row tiny ${r ? "" : "dim"}" style="gap:6px">${r ? RSVP[r.status] : "Pas répondu"} <i class="dot ${r?.status || "none"}"></i></span></div>`;
+      <span class="row tiny ${r ? "muted" : "dim"}" style="gap:6px">${r ? RSVP[r.status] : "—"} <i class="dot ${r?.status || "none"}"></i></span></div>`;
   };
 
   el.innerHTML = `
-    <a class="btn ghost sm" href="#/planning" style="margin:-6px 0 10px -8px">${icon("back")} Planning</a>
+    <div class="row between" style="margin:-6px 0 12px">
+      <a class="btn ghost sm" href="#/planning" style="margin-left:-8px">${icon("back")} Planning</a>
+      <div class="row" style="gap:4px">
+        <button class="btn icon ghost" id="edit" title="Modifier">${icon("edit")}</button>
+        <button class="btn icon ghost" id="cancel" title="${e.cancelled ? "Rétablir" : "Annuler l'événement"}">${icon("ban")}</button>
+        <button class="btn icon ghost" id="del" title="Supprimer">${icon("trash")}</button>
+      </div>
+    </div>
     <div class="grid two">
       <div class="stack">
-        <div class="card hero cut">
-          <div class="row wrap"><span class="badge t-${e.type}">${TYPES[e.type]}</span>${e.cancelled ? '<span class="badge bad">Annulé</span>' : ""}${e.map ? `<span class="badge">${esc(e.map)}</span>` : ""}</div>
-          <h1 style="font-size:1.5rem;margin-top:12px">${esc(eventName(e))}</h1>
-          <div class="muted" style="margin-top:6px">${cap(fmtDate(e.starts_at))}<br>${fmtTime(e.starts_at)}${e.ends_at ? ` → ${fmtTime(e.ends_at)}` : ""}</div>
-          ${e.notes ? `<div class="divider"></div><div style="white-space:pre-wrap;line-height:1.5">${esc(e.notes)}</div>` : ""}
-          <div class="divider"></div>
-          <div class="row wrap">
-            <button class="btn sm" id="edit">${icon("edit")} Modifier</button>
-            <button class="btn sm" id="cancel">${icon("ban")} ${e.cancelled ? "Rétablir" : "Annuler"}</button>
-            <button class="btn sm danger" id="del">${icon("trash")} Supprimer</button>
-          </div>
-          ${creator ? `<div class="tiny dim" style="margin-top:10px">Créé par ${esc(creator.display_name)}</div>` : ""}
+        <div class="card hero">
+          <div class="tiny muted">${TYPES[e.type]}${e.map ? ` · ${esc(e.map)}` : ""}${e.cancelled ? " · Annulé" : ""}</div>
+          <h1 class="hero-title">${esc(eventName(e))}</h1>
+          <div class="muted">${cap(fmtDate(e.starts_at))} · ${fmtTime(e.starts_at)}${e.ends_at ? `–${fmtTime(e.ends_at)}` : ""}</div>
+          ${e.notes ? `<div style="white-space:pre-wrap;line-height:1.5;margin-top:14px" class="small">${esc(e.notes)}</div>` : ""}
+          ${!started && !e.cancelled ? `<div style="margin-top:18px">${rsvpButtons(e.id, mine?.status)}</div>
+            <input class="input" id="comment" placeholder="Un mot ?" value="${esc(mine?.comment || "")}" style="margin-top:10px" maxlength="120">` : ""}
         </div>
-
-        ${!started && !e.cancelled ? `<div class="card"><h2>Ta réponse</h2>${rsvpButtons(e.id, mine?.status)}
-          <input class="input" id="comment" placeholder="Un mot ? (ex. en retard de 10 min)" value="${esc(mine?.comment || "")}" style="margin-top:10px" maxlength="120"></div>` : ""}
 
         ${started && competitive ? `<div class="card"><h2>Résultat</h2>
           <div class="form-grid">
@@ -500,17 +492,13 @@ async function pageEvent(el, id) {
           </div>
           <button class="btn block" id="saveScore" style="margin-top:12px">Enregistrer le score</button></div>` : ""}
 
-        ${started ? `<div class="card"><div class="card-title"><h2>Retours anonymes</h2><button class="btn sm primary" id="fb">${icon("plus")} Retour</button></div>
-          <p class="small muted" style="margin-top:-4px">Ce qui a marché, ce qu'on doit bosser. Le nom de l'auteur n'est jamais affiché.</p>
-          ${feedback.length ? feedback.map((f) => fbHTML(f, myFbIds.has(f.id), true)).join("") : '<div class="muted small">Aucun retour pour l\'instant.</div>'}</div>` : ""}
+        ${started ? `<div class="card"><div class="card-title"><h2>Retours anonymes</h2><button class="btn sm" id="fb">${icon("plus")} Retour</button></div>
+          ${feedback.length ? feedback.map((f) => fbHTML(f, myFbIds.has(f.id), true)).join("") : '<div class="muted small">Aucun retour.</div>'}</div>` : ""}
       </div>
 
       <div class="card">
-        <div class="card-title"><h2>Présences</h2>${countsHTML(rsvps)}</div>
-        ${!started && !e.cancelled && tit.length ? (missing === 0
-          ? '<div class="notice" style="margin-bottom:10px">' + icon("check") + '<div><b>Les 5 titulaires sont là</b></div></div>'
-          : `<div class="notice warn" style="margin-bottom:10px">${icon("info")}<div><b>Il manque ${missing} titulaire${missing > 1 ? "s" : ""}</b>${titMaybe ? ` (${titMaybe} peut-être)` : ""}
-            ${subs.length ? `<p>Remplaçants : ${subs.map((m) => `${esc(m.display_name)} (${st(m.id) ? RSVP[st(m.id).status].toLowerCase() : "pas répondu"})`).join(", ")}</p>` : ""}</div></div>`) : ""}
+        <div class="card-title"><h2>Présences</h2>${!started && !e.cancelled && tit.length
+          ? (missing === 0 ? '<span class="badge ok">Complet</span>' : `<span class="badge warn">Manque ${missing}</span>`) : ""}</div>
         ${["titulaire", "remplacant", "staff"].map((s) => {
           const ms = S.members.filter((m) => m.status === s);
           return ms.length ? `<div class="section-label">${STATUS[s]}s</div>${ms.map(memberLine).join("")}` : "";
@@ -565,7 +553,7 @@ function openEventForm(e = null, pre = {}) {
         ${e ? "" : `<label class="field full">Répéter<select class="input" id="rep"><option value="1">Non</option><option value="4">Chaque semaine, 4 fois</option><option value="8">Chaque semaine, 8 fois</option><option value="12">Chaque semaine, 12 fois</option></select></label>`}
       </div>
       <button class="btn primary block" id="save">${e ? "Enregistrer" : "Créer l'événement"}</button>
-      ${e ? "" : '<p class="tiny muted" style="margin:0;text-align:center">Toute l\'équipe recevra un rappel la veille et 1 h avant.</p>'}
+      
     </div>`;
   openModal(e ? "Modifier l'événement" : "Nouvel événement", html, (m, close) => {
     let t = type;
@@ -653,42 +641,28 @@ async function pageDispos(el) {
   if (n > 1 && !slots.length) { slots = bestSlots(n - 1); partial = true; }
 
   el.innerHTML = `
-    <div class="page-head"><div><div class="kicker">Semaine type · heure de Paris</div><h1>Dispos</h1></div></div>
-    <div class="seg" style="margin-bottom:14px"><button data-v="moi" class="${S.dispoView === "moi" ? "on" : ""}">Mes dispos</button><button data-v="equipe" class="${S.dispoView === "equipe" ? "on" : ""}">Équipe</button></div>
+    <div class="page-head"><h1>Dispos</h1></div>
+    <div class="seg" style="margin-bottom:16px"><button data-v="moi" class="${S.dispoView === "moi" ? "on" : ""}">Moi</button><button data-v="equipe" class="${S.dispoView === "equipe" ? "on" : ""}">Équipe</button></div>
     ${S.dispoView === "moi" ? `
+      <div class="card narrow">
+        <div class="card-title"><h2>Ma semaine type</h2><span class="tiny muted" id="saveState">${mine.size ? `${mine.size} h` : ""}</span></div>
+        <div class="avail-wrap">${myGrid()}</div>
+        <div class="row" style="margin-top:14px">
+          <button class="btn sm" data-preset="soirs">Soirs en semaine</button>
+          <button class="btn sm ghost" data-preset="clear">Effacer</button>
+        </div>` : `
       <div class="grid two">
         <div class="card">
-          <div class="card-title"><h2>Quand es-tu dispo ?</h2><span class="tiny muted" id="saveState">${mine.size ? `${mine.size} h / semaine` : ""}</span></div>
-          <p class="small muted" style="margin-top:-4px">Touche les cases (ou glisse le long d'une ligne) pour cocher tes créneaux habituels. Ça s'enregistre tout seul.</p>
-          <div class="avail-wrap">${myGrid()}</div>
-          <div class="row wrap" style="margin-top:14px">
-            <button class="btn sm" data-preset="soirs">Soirs 20h–00h en semaine</button>
-            <button class="btn sm" data-preset="we">Week-end 14h–00h</button>
-            <button class="btn sm ghost" data-preset="clear">Tout effacer</button>
-          </div>
-        </div>
-        <div class="card stack">
-          <h2 style="margin:0">Comment ça marche</h2>
-          <p class="small muted" style="margin:0;line-height:1.5">Ta grille = ta semaine <b>habituelle</b>. L'onglet Équipe croise les grilles et montre les créneaux où les ${n || 5} titulaires sont libres en même temps.</p>
-          <p class="small muted" style="margin:0;line-height:1.5">Pour un pracc ou un match précis, réponds Présent / Absent sur l'événement : c'est ta réponse qui compte.</p>
-          <p class="small muted" style="margin:0;line-height:1.5">Les lignes 00h et 01h = la nuit qui suit ce jour-là.</p>
-        </div>
-      </div>` : `
-      <div class="grid two">
-        <div class="card">
-          <div class="card-title"><h2>Titulaires dispo</h2><span class="tiny muted">${n} titulaire${n > 1 ? "s" : ""}</span></div>
+          <div class="card-title"><h2>Titulaires dispo</h2><span class="tiny muted">${n}</span></div>
           <div class="avail-wrap">${teamGrid()}</div>
-          <div class="legend" style="margin-top:12px"><span><i style="background:var(--chrome)"></i>Tous dispo</span><span><i style="background:rgba(255,255,255,.25)"></i>Une partie</span><span>Touche une case pour voir qui</span></div>
         </div>
-        <div class="stack">
-          <div class="card"><h2>${partial ? `Meilleurs créneaux (${n - 1}/${n})` : "Créneaux parfaits"}</h2>
-            ${slots.length ? slots.slice(0, 8).map((s, i) => {
-              const h0 = s.hours[0].h, h1 = (s.hours[s.hours.length - 1].h + 1) % 24;
-              return `<div class="slot"><div><b>${cap(DAYS_LONG[s.w])}</b> <span class="mono">${hourLabel(h0)} → ${hourLabel(h1)}</span><div class="tiny muted">${s.hours.length} h${partial ? ` · ${s.count}/${n} titulaires` : ""}</div></div>
-                <button class="btn sm" data-plan="${i}">Planifier</button></div>`;
-            }).join("") : `<div class="muted small">${n ? "Pas encore de créneau commun : chacun doit remplir sa grille." : "Aucun titulaire dans l'équipe pour l'instant (onglet Équipe)."}</div>`}
-          </div>
-          ${noFill.length ? `<div class="notice warn">${icon("info")}<div><b>Grille pas encore remplie</b><p>${noFill.map((m) => esc(m.display_name)).join(", ")}</p></div></div>` : ""}
+        <div class="card"><h2>Créneaux communs${partial ? ` <span class="tiny muted">(${n - 1}/${n})</span>` : ""}</h2>
+          ${slots.length ? slots.slice(0, 5).map((s, i) => {
+            const h0 = s.hours[0].h, h1 = (s.hours[s.hours.length - 1].h + 1) % 24;
+            return `<div class="slot"><div><b>${cap(DAYS_LONG[s.w])}</b> <span class="mono muted">${hourLabel(h0)}–${hourLabel(h1)}</span></div>
+              <button class="btn sm" data-plan="${i}">Planifier</button></div>`;
+          }).join("") : `<div class="muted small">Aucun pour l'instant.</div>`}
+          ${noFill.length ? `<div class="tiny dim" style="margin-top:10px">Pas rempli : ${noFill.map((m) => esc(m.display_name)).join(", ")}</div>` : ""}
         </div>
       </div>`}`;
 
@@ -785,7 +759,7 @@ async function pageProgres(el, sub) {
   if (sub === "stats") await renderStats(body);
   if (sub === "routine") await renderRoutine(body);
   if (sub === "retours") await renderRetours(body);
-  el.innerHTML = `<div class="page-head"><div><div class="kicker">Progression</div><h1>Progrès</h1></div></div>${tabs}`;
+  el.innerHTML = `<div class="page-head"><h1>Progrès</h1></div>${tabs}`;
   el.appendChild(body);
   $$("[data-sub]", el).forEach((b) => b.onclick = () => { location.hash = `#/progres/${b.dataset.sub}`; });
 }
@@ -832,7 +806,7 @@ async function renderStats(el) {
     .sort((a, b) => (b.s?.acs === "—" ? 0 : b.s?.acs || 0) - (a.s?.acs === "—" ? 0 : a.s?.acs || 0));
 
   el.innerHTML = `<div class="stack">
-    ${!keySet ? `<div class="notice warn">${icon("info")}<div><b>Stats auto pas encore branchées</b><p>${S.me.is_admin ? "Ajoute la clé HenrikDev dans Équipe → Réglages admin." : "Un admin doit ajouter la clé HenrikDev dans l'onglet Équipe."}</p></div></div>` : ""}
+    ${!keySet ? `<div class="notice warn">${icon("info")}<div><b>Stats auto pas encore branchées</b><p>${S.me.is_admin ? "Ajoute la clé HenrikDev dans Équipe." : "Un admin doit ajouter la clé HenrikDev."}</p></div></div>` : ""}
     <div class="chips">${S.members.filter((m) => m.status !== "staff").map((m) => `<button class="chip ${m.id === sel.id ? "on" : ""}" data-m="${m.id}">${esc(m.display_name)}</button>`).join("")}</div>
     <div class="row between wrap">
       <div class="seg"><button data-mode="compet" class="${S.statsMode === "compet" ? "on" : ""}">Compét</button><button data-mode="tous" class="${S.statsMode === "tous" ? "on" : ""}">Toutes parties</button></div>
@@ -846,19 +820,15 @@ async function renderStats(el) {
         <div class="kpi"><span>K/D</span><b>${sm.kd}</b></div>
         <div class="kpi"><span>HS %</span><b>${sm.hs}</b></div>
         <div class="kpi"><span>Winrate</span><b>${sm.wr}%</b></div>
-        <div class="kpi"><span>Parties</span><b>${sm.n}</b></div>
       </div>
-      <div class="grid halves">
-        <div class="card"><div class="card-title"><h2>ACS</h2><span class="tiny muted">${mine.length} dernières parties</span></div>${sparkline(mine.filter((s) => s.acs != null).map((s) => s.acs).reverse())}
-          <div class="row wrap" style="margin-top:12px">${agents.map(([a, c]) => `<span class="badge">${esc(a)} ×${c}</span>`).join("")}</div></div>
-        <div class="card"><h2>Moyennes</h2><div class="small muted">K / D / A par partie</div><div style="font-family:var(--head);font-size:1.5rem;margin-top:6px" class="mono">${sm.kda}</div></div>
-      </div>
-      <div class="card"><h2>Dernières parties · ${esc(sel.riot_name)}#${esc(sel.riot_tag)}</h2><div class="table-wrap"><table class="t">
+      <div class="card"><div class="card-title"><h2>ACS</h2><span class="tiny muted">${mine.length} parties</span></div>${sparkline(mine.filter((s) => s.acs != null).map((s) => s.acs).reverse())}
+          <div class="row wrap" style="margin-top:12px">${agents.map(([a, c]) => `<span class="badge">${esc(a)} ×${c}</span>`).join("")}</div>
+      <div class="card"><h2>Dernières parties</h2><div class="table-wrap"><table class="t">
         <thead><tr><th>Date</th><th>Map</th><th>Agent</th><th>K/D/A</th><th>ACS</th><th>HS%</th><th>Score</th></tr></thead>
-        <tbody>${mine.map((s) => `<tr><td>${new Date(s.played_at).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" })}</td><td>${esc(s.map || "—")}</td><td>${esc(s.agent || "—")}</td>
+        <tbody>${mine.slice(0, 10).map((s) => `<tr><td>${new Date(s.played_at).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" })}</td><td>${esc(s.map || "—")}</td><td>${esc(s.agent || "—")}</td>
           <td>${s.kills}/${s.deaths}/${s.assists}</td><td>${s.acs ?? "—"}</td><td>${s.hs_pct ?? "—"}</td>
           <td class="${s.won ? "w" : s.won === false ? "l" : ""}">${s.rounds_won ?? "?"}–${s.rounds_lost ?? "?"}</td></tr>`).join("")}</tbody></table></div></div>`}
-    <div class="card"><h2>Équipe · 20 dernières parties</h2><div class="table-wrap"><table class="t">
+    <div class="card"><h2>Équipe</h2><div class="table-wrap"><table class="t">
       <thead><tr><th>Joueur</th><th>Parties</th><th>ACS</th><th>K/D</th><th>HS%</th><th>WR</th></tr></thead>
       <tbody>${team.map(({ m, s }) => `<tr><td><span class="row" style="gap:8px">${avatar(m, "sm")}${esc(m.display_name)}</span></td>${s ? `<td>${s.n}</td><td><b>${s.acs}</b></td><td>${s.kd}</td><td>${s.hs}</td><td>${s.wr}%</td>` : `<td colspan="5" class="dim">${m.riot_name ? "pas de données" : "Riot ID manquant"}</td>`}</tr>`).join("")}</tbody></table></div></div>
   </div>`;
@@ -984,7 +954,7 @@ function openFeedbackForm(eventId = null) {
     <div class="seg" id="kind"><button data-k="positif" class="on">Positif</button><button data-k="a_ameliorer">À bosser</button></div>
     <label class="field">Pour<select class="input" id="tgt"><option value="">Toute l'équipe</option>${others.map((m) => `<option value="${m.id}">${esc(m.display_name)}</option>`).join("")}</select></label>
     <label class="field">Ton retour<textarea class="input" id="txt" maxlength="1000" placeholder="Sois précis et constructif : quoi, quand, et comment faire mieux."></textarea></label>
-    <p class="tiny muted" style="margin:0">Ton nom n'est jamais affiché dans l'appli, même pour les admins.</p>
+    <p class="tiny muted" style="margin:0">Anonyme : ton nom n'apparaît pas.</p>
     <button class="btn primary block" id="send">Envoyer</button></div>`, (m, close) => {
     let kind = "positif";
     $("#kind", m).onclick = (e) => { const b = e.target.closest("[data-k]"); if (!b) return; kind = b.dataset.k; $$("[data-k]", m).forEach((x) => x.classList.toggle("on", x === b)); };
@@ -1012,13 +982,13 @@ async function renderRetours(el) {
   const pos = aboutMe.filter((f) => f.kind === "positif").length;
 
   el.innerHTML = `<div class="stack">
-    <div class="row between wrap"><p class="small muted" style="margin:0;max-width:520px">Des retours francs entre coéquipiers, sans nom. Les retours sur un joueur ne sont visibles que par lui (et par l'auteur).</p>
+    <div class="row between wrap"><span class="small muted">Anonymes</span>
       <button class="btn primary" id="fb">${icon("plus")} Donner un retour</button></div>
     <div class="grid halves">
       <div class="card"><div class="card-title"><h2>Sur moi</h2><span class="row tiny"><span class="badge ok">${pos} positif${pos > 1 ? "s" : ""}</span><span class="badge warn">${aboutMe.length - pos} à bosser</span></span></div>${block(aboutMe, "Pas encore de retour sur toi.")}</div>
       <div class="card"><h2>Sur l'équipe</h2>${block(aboutTeam, "Pas encore de retour sur l'équipe.")}</div>
     </div>
-    ${written.length ? `<div class="card"><h2>Mes retours envoyés</h2><p class="tiny muted" style="margin-top:-6px">Visibles seulement par toi.</p>${written.map((f) => fbHTML(f, true, true)).join("")}</div>` : ""}
+    ${written.length ? `<div class="card"><h2>Envoyés</h2>${written.map((f) => fbHTML(f, true, true)).join("")}</div>` : ""}
   </div>`;
   $("#fb", el).onclick = () => openFeedbackForm();
   bindFbDelete(el);
@@ -1038,7 +1008,7 @@ async function pageEquipe(el) {
   const riot = me.riot_name ? `${me.riot_name}#${me.riot_tag || ""}` : "";
 
   el.innerHTML = `
-    <div class="page-head"><div><div class="kicker">${S.members.length} membre${S.members.length > 1 ? "s" : ""}</div><h1>Équipe</h1></div></div>
+    <div class="page-head"><h1>Équipe</h1></div>
     <div class="grid two">
       <div class="stack">
         <div class="card"><h2>Roster</h2>
@@ -1051,7 +1021,6 @@ async function pageEquipe(el) {
           }).join("")}
         </div>
         <div class="card"><h2>Inviter</h2>
-          <p class="small muted" style="margin-top:-4px">Envoie ce lien et ce code : il faudra se connecter avec Discord puis entrer le code.</p>
           <div class="row wrap"><span class="kbd mono">${esc(team?.join_code || "")}</span>
             <button class="btn sm" id="copy">${icon("copy")} Copier l'invitation</button>
             ${me.is_admin ? `<button class="btn sm ghost" id="newcode">Nouveau code</button>` : ""}</div>
@@ -1060,10 +1029,10 @@ async function pageEquipe(el) {
           <div class="stack">
             <label class="field">Clé API HenrikDev ${sec.henrik_api_key ? '<span class="badge ok">Enregistrée</span>' : '<span class="badge warn">Manquante</span>'}
               <div class="row"><input class="input grow" id="hk" type="password" autocomplete="off" placeholder="${sec.henrik_api_key ? "•••••• (remplacer)" : "HDEV-xxxxxxxx-…"}"><button class="btn" id="hkSave">OK</button></div></label>
-            <p class="tiny muted" style="margin:-4px 0 0">Gratuite : rejoins le Discord HenrikDev (lien sur <a href="https://docs.henrikdev.xyz" target="_blank" rel="noopener" style="text-decoration:underline">docs.henrikdev.xyz</a>), demande une clé « Basic », colle-la ici. Les stats se mettent à jour toutes les 3 h.</p>
+            <p class="tiny muted" style="margin:-4px 0 0">Clé gratuite sur le Discord de <a href="https://docs.henrikdev.xyz" target="_blank" rel="noopener" style="text-decoration:underline">HenrikDev</a>.</p>
             <label class="field">Webhook Discord (rappels de secours) ${sec.discord_webhook ? '<span class="badge ok">Enregistré</span>' : '<span class="badge">Optionnel</span>'}
               <div class="row"><input class="input grow" id="wh" type="password" autocomplete="off" placeholder="https://discord.com/api/webhooks/…"><button class="btn" id="whSave">OK</button></div></label>
-            <p class="tiny muted" style="margin:-4px 0 0">Sur Discord : Paramètres du salon → Intégrations → Webhooks → Nouveau webhook → Copier l'URL. Les rappels y seront postés et pingueront ceux qui n'ont pas répondu.</p>
+            <p class="tiny muted" style="margin:-4px 0 0">Salon Discord → Intégrations → Webhooks → Copier l'URL.</p>
           </div></div>` : ""}
       </div>
 
@@ -1182,24 +1151,27 @@ async function pushState() {
   const sub = await currentSub();
   return sub && Notification.permission === "granted" ? "on" : "off";
 }
-const IOS_STEPS = `Sur iPhone, ouvre PRIZM-HUB dans <b>Safari</b> → bouton <b>Partager</b> → <b>« Sur l'écran d'accueil »</b>, puis lance l'appli depuis l'icône PRIZM. Tu pourras alors activer les rappels (iOS 16.4 ou plus).`;
+const IOS_STEPS = `Sur iPhone : Safari → Partager → « Sur l'écran d'accueil », puis ouvre l'appli depuis l'icône.`;
 async function pushNoticeHTML() {
   const st = await pushState();
   if (st === "on" || st === "unsupported") return "";
-  if (st === "ios-install") return `<div class="notice">${icon("bell")}<div><b>Active les rappels sur ton iPhone</b><p>${IOS_STEPS}</p></div></div>`;
-  if (st === "denied") return `<div class="notice warn">${icon("bell")}<div><b>Notifications bloquées</b><p>Autorise les notifications pour PRIZM-HUB dans les réglages du navigateur pour recevoir les rappels.</p></div></div>`;
-  return `<div class="notice">${icon("bell")}<div class="grow"><b>Ne rate plus un pracc</b><p>Reçois un rappel la veille et 1 h avant chaque événement.</p>
-    <button class="btn primary sm" data-enable-push style="margin-top:10px">Activer les rappels</button></div></div>`;
+  if (st === "ios-install") return pushDismissed() ? "" : `<div class="notice">${icon("bell")}<div class="grow"><b>Rappels</b><p>${IOS_STEPS}</p></div><button class="btn icon ghost sm" data-dismiss-push aria-label="Masquer">${icon("x")}</button></div>`;
+  if (st === "denied") return "";
+  if (pushDismissed()) return "";
+  return `<div class="notice row">${icon("bell")}<b class="grow">Activer les rappels</b>
+    <button class="btn primary sm" data-enable-push>Activer</button><button class="btn icon ghost sm" data-dismiss-push aria-label="Masquer">${icon("x")}</button></div>`;
 }
+function pushDismissed() { try { return localStorage.getItem("ph_push_notice") === "off"; } catch (_) { return false; } }
 function bindPushNotice(el) {
+  $("[data-dismiss-push]", el)?.addEventListener("click", (e) => { try { localStorage.setItem("ph_push_notice", "off"); } catch (_) {} e.currentTarget.closest(".notice").remove(); });
   $("[data-enable-push]", el)?.addEventListener("click", () => act(async () => { await enablePush(); route(); }, "Rappels activés ✅"));
 }
 async function renderPushCard(box) {
   const st = await pushState();
   const msg = {
-    on: `<div class="row" style="margin-bottom:12px"><span class="badge ok">Activés sur cet appareil</span></div><p style="margin:0 0 12px">Rappel la veille et 1 h avant chaque événement.</p>
+    on: `<div class="row" style="margin-bottom:12px"><span class="badge ok">Activés sur cet appareil</span></div>
       <div class="row wrap"><button class="btn sm" id="test">Envoyer un test</button><button class="btn sm ghost" id="off">Désactiver ici</button></div>`,
-    off: `<p style="margin:0 0 12px">Rappel la veille et 1 h avant chaque événement, directement sur ton téléphone ou ton PC.</p><button class="btn primary" id="on">${icon("bell")} Activer sur cet appareil</button>`,
+    off: `<p style="margin:0 0 12px">La veille et 1 h avant chaque événement.</p><button class="btn primary" id="on">${icon("bell")} Activer sur cet appareil</button>`,
     denied: `<p style="margin:0">Les notifications sont bloquées pour ce site. Autorise-les dans les réglages du navigateur puis reviens ici.</p>`,
     "ios-install": `<p style="margin:0;line-height:1.5">${IOS_STEPS}</p>`,
     unsupported: `<p style="margin:0">Ce navigateur ne gère pas les notifications. Essaie Chrome, Edge, Firefox ou Safari récent.</p>`,
@@ -1217,13 +1189,13 @@ async function renderPushCard(box) {
 function renderInstallCard(box) {
   if (isStandalone()) { box.innerHTML = `<span class="badge ok">Appli installée</span>`; return; }
   if (S.installPrompt) {
-    box.innerHTML = `<p style="margin:0 0 12px" class="small muted">Ajoute PRIZM-HUB comme une vraie appli sur ton PC ou ton téléphone.</p><button class="btn" id="inst">${icon("download")} Installer</button>`;
+    box.innerHTML = `<button class="btn" id="inst">${icon("download")} Installer</button>`;
     $("#inst", box).onclick = async () => { S.installPrompt.prompt(); await S.installPrompt.userChoice; S.installPrompt = null; renderInstallCard(box); };
     return;
   }
   box.innerHTML = isIOS()
-    ? `<p style="margin:0;line-height:1.5" class="small muted">Dans Safari : <b>Partager</b> → <b>« Sur l'écran d'accueil »</b>.</p>`
-    : `<p style="margin:0;line-height:1.5" class="small muted">Android (Chrome) : menu ⋮ → <b>« Installer l'application »</b>.<br>PC (Chrome / Edge) : icône d'installation à droite de la barre d'adresse.</p>`;
+    ? `<p style="margin:0" class="small muted">Safari → Partager → « Sur l'écran d'accueil ».</p>`
+    : `<p style="margin:0" class="small muted">Menu du navigateur → « Installer l'application ».</p>`;
 }
 
 boot();

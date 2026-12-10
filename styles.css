@@ -1,7 +1,7 @@
 /* ===== PRIZM-HUB — noir & blanc, métal liquide ===== */
 :root {
   --bg: #050505;
-  --glass: rgba(16, 16, 16, .62);
+  --glass: rgba(14, 14, 14, .72);
   --glass2: rgba(28, 28, 28, .7);
   --line: rgba(255, 255, 255, .08);
   --line2: rgba(255, 255, 255, .14);
@@ -173,14 +173,24 @@ textarea.input { min-height: 96px; resize: vertical; }
 .day-label { font-size: .85rem; font-weight: 500; color: var(--muted); margin: 0 0 8px 4px; display: flex; gap: 10px; align-items: center; }
 .day-label.today { color: var(--text); }
 .day-label.today::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, rgba(255, 255, 255, .35), transparent); }
-.ev { display: grid; grid-template-columns: 56px 1fr auto; align-items: center; gap: 14px; padding: 14px 16px; background: var(--glass); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); border: 1px solid var(--line); border-radius: var(--r); margin-bottom: 8px; transition: background .2s, border-color .2s, transform .2s var(--ease); }
-.ev:hover { background: var(--glass2); border-color: var(--line2); transform: translateY(-1px); }
-.ev .time { font-family: var(--head); font-weight: 600; font-size: 1.08rem; letter-spacing: -.01em; }
-.ev .time small { display: block; font-size: .72rem; color: var(--dim); font-weight: 400; }
+.ev { display: flex; align-items: center; gap: 10px; padding: 4px 6px 4px 4px; background: var(--glass); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); border: 1px solid var(--line); border-radius: var(--r); margin-bottom: 8px; transition: background .2s, border-color .2s; }
+.ev:hover { background: var(--glass2); border-color: var(--line2); }
+.ev-link { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; padding: 10px 0 10px 12px; }
+.ev .time { font-family: var(--head); font-weight: 600; font-size: 1.02rem; width: 48px; flex: none; }
 .ev .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ev .meta { display: flex; gap: 8px; align-items: center; margin-top: 5px; font-size: .8rem; color: var(--muted); }
+.ev .meta { margin-top: 3px; font-size: .8rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ev-right { display: flex; align-items: center; gap: 10px; padding-right: 10px; }
+.ev-right .i.xs { vertical-align: -1px; }
 .ev.cancelled { opacity: .45; }
 .ev.cancelled .title { text-decoration: line-through; }
+.card .ev { background: transparent; backdrop-filter: none; -webkit-backdrop-filter: none; border-color: transparent; border-bottom-color: var(--line); border-radius: 0; margin: 0; padding-left: 0; }
+.card .ev:last-child { border-bottom-color: transparent; }
+.card .ev-link { padding-left: 0; }
+.quick { display: flex; gap: 4px; flex: none; }
+.quick button { width: 34px; height: 34px; border-radius: 10px; border: 1px solid var(--line2); background: rgba(0, 0, 0, .3); color: var(--muted); display: grid; place-items: center; transition: all .2s var(--ease); }
+.quick button svg { width: 16px; height: 16px; }
+.quick button:hover { color: var(--text); border-color: rgba(255, 255, 255, .3); }
+.quick button.on { background: #f4f4f4; color: #0a0a0a; border-color: #f4f4f4; }
 .counts { display: flex; gap: 9px; font-size: .8rem; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--muted); }
 .counts span { display: inline-flex; align-items: center; gap: 5px; }
 
@@ -300,3 +310,13 @@ table.t tr:last-child td { border-bottom: 0; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ===== Épuré ===== */
+.hero-title { font-size: 1.55rem; font-weight: 700; letter-spacing: -.025em; margin: 6px 0 4px; }
+.block-link { display: block; }
+.routine-mini { display: block; }
+.narrow { max-width: 560px; }
+.notice.row { align-items: center; padding: 10px 10px 10px 16px; }
+.notice.row .btn.sm { min-height: 32px; }
+@media (max-width: 899px) { .desk-only { display: none !important; } }
+body.in-app::before { background: linear-gradient(180deg, rgba(5, 5, 5, .35) 0%, rgba(5, 5, 5, .6) 45%, rgba(5, 5, 5, .78) 100%); }
