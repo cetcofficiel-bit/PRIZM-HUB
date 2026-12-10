@@ -569,3 +569,20 @@ input[type="date"]::-webkit-calendar-picker-indicator, input[type="time"]::-webk
 .modal { overflow-x: hidden; overscroll-behavior: contain; }
 .modal .chips { flex-wrap: wrap; }
 .stat small:empty { display: none; }
+
+/* ===== Dispos : frise horaire ===== */
+.tl { display: grid; grid-template-columns: repeat(16, 1fr); gap: 2px; height: 14px; width: 100%; }
+.tl i { border-radius: 3px; background: rgba(255, 255, 255, .07); }
+.tl i.full { background: #f4f4f4; }
+.tl i.part { background: #f4f4f4; }
+.tl-scale { display: flex; justify-content: space-between; font-size: .66rem; color: var(--dim); font-variant-numeric: tabular-nums; }
+.tl-head { display: grid; grid-template-columns: 76px 1fr 22px; gap: 10px; padding: 0 4px 4px; }
+.tl-row { display: grid !important; grid-template-columns: 76px 1fr 22px; gap: 10px; align-items: center; }
+.tl-row .day-name { width: auto; }
+.tl-wrap { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.tl-txt { font-size: .8rem; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tl-big .tl { height: 26px; gap: 3px; }
+.tl-big .tl i { border-radius: 5px; }
+.tl-big .tl-scale { margin-top: 6px; font-size: .72rem; }
+.range-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.range-row select.input { min-height: 44px; padding: 8px 10px; }

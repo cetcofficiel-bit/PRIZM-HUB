@@ -990,20 +990,21 @@ async function pageDispos(el) {
 
   const myRows = DAYS_LONG.map((d, w) => {
     const r = runs(HOURS.filter((h) => mine[w].has(h)));
-    return `<button class="day-row ${w === today ? "today" : ""}" data-day="${w}">
+    return `<button class="day-row tl-row ${w === today ? "today" : ""}" data-day="${w}">
       <span class="day-name">${cap(d)}</span>
-      <span class="day-val ${r.length ? "" : "dim"}">${r.length ? r.map(rangeLabel).join(", ") : "Pas dispo"}</span>
+      <span class="tl-wrap">${timeline(HOURS.map((h) => (mine[w].has(h) ? 1 : 0)), 1)}
+        <span class="tl-txt ${r.length ? "" : "dim"}">${r.length ? r.map(rangeLabel).join(" · ") : "Pas dispo"}</span></span>
       ${icon("edit", "dim")}</button>`;
   }).join("");
 
   const teamRows = DAYS_LONG.map((d, w) => {
     const full = n ? teamRuns(w, n) : [];
     const almost = n > 1 ? teamRuns(w, n - 1).filter((r) => !full.some((f) => f[0] === r[0] && f.length === r.length)) : [];
-    const chips = full.map((r) => `<span class="pill full">${rangeLabel(r)}</span>`).join("")
-      + almost.slice(0, 2).map((r) => `<span class="pill">${rangeLabel(r)} <small>${n - 1}/${n}</small></span>`).join("");
-    return `<button class="day-row ${w === today ? "today" : ""}" data-tday="${w}">
+    const txt = full.length ? full.map(rangeLabel).join(" · ") : almost.length ? `${almost.slice(0, 2).map(rangeLabel).join(" · ")} (${n - 1}/${n})` : "Aucun créneau commun";
+    return `<button class="day-row tl-row ${w === today ? "today" : ""}" data-tday="${w}">
       <span class="day-name">${cap(d)}</span>
-      <span class="day-val">${chips || '<span class="dim">Aucun créneau commun</span>'}</span>
+      <span class="tl-wrap">${timeline(HOURS.map((h) => freeAt(w, h).length), n)}
+        <span class="tl-txt ${full.length ? "" : "dim"}">${txt}</span></span>
       ${icon("back", "dim chev")}</button>`;
   }).join("");
 
@@ -1013,6 +1014,7 @@ async function pageDispos(el) {
     ${S.dispoView === "moi" ? `
       <div class="card narrow">
         <div class="card-title"><h2>Ma semaine</h2></div>
+        <div class="tl-head"><span></span>${tlScale()}<span></span></div>
         <div class="day-list">${myRows}</div>
       </div>
       <div class="card narrow" style="margin-top:14px">
@@ -1021,7 +1023,8 @@ async function pageDispos(el) {
           : ""}
       </div>` : `
       <div class="card narrow">
-        <div class="card-title"><h2>Titulaires</h2></div>
+        <div class="card-title"><h2>Titulaires</h2><span class="legend"><span><i style="background:#f4f4f4"></i>${n}/${n}</span><span><i style="background:rgba(255,255,255,.35)"></i>une partie</span></span></div>
+        <div class="tl-head"><span></span>${tlScale()}<span></span></div>
         <div class="day-list">${teamRows}</div>
         ${noFill.length ? `<div class="tiny dim" style="margin-top:12px">Pas encore rempli : ${noFill.map((m) => esc(m.display_name)).join(", ")}</div>` : ""}
       </div>
@@ -1070,32 +1073,60 @@ function runs(hours) {
 }
 const rangeLabel = (r) => `${hourLabel(r[0])}–${hourLabel((r[r.length - 1] + 1) % 24)}`;
 
-// Éditeur d'une journée : je coche les heures où je suis dispo
+// Frise horaire : une case par heure de 10h à 02h
+function timeline(values, max) {
+  return `<span class="tl">${values.map((v) => {
+    if (!v) return "<i></i>";
+    if (v >= max) return '<i class="full"></i>';
+    return `<i class="part" style="opacity:${(0.3 + 0.45 * (v / max)).toFixed(2)}"></i>`;
+  }).join("")}</span>`;
+}
+const tlScale = () => `<span class="tl-scale"><span>10h</span><span>14h</span><span>18h</span><span>22h</span><span>02h</span></span>`;
+const slotEnd = (v) => hourLabel((HOURS[v - 1] + 1) % 24); // fin d'une plage qui s'arrête avant la case v
+
+// Éditeur d'une journée : des plages « De … à … »
 function openDayEditor(w, mine) {
-  const sel = new Set(mine[w]);
+  const toRanges = (set) => runs(HOURS.filter((h) => set.has(h))).map((r) => [HOURS.indexOf(r[0]), HOURS.indexOf(r[r.length - 1]) + 1]);
+  let ranges = toRanges(mine[w]);
   const copyTo = new Set();
-  const PRESETS = [["Pas dispo", []], ["Aprèm", [14, 15, 16, 17]], ["Soir", [20, 21, 22, 23]], ["Aprèm + soir", [14, 15, 16, 17, 18, 19, 20, 21, 22, 23]]];
+  const PRESETS = [["Pas dispo", []], ["Aprèm", [[4, 8]]], ["Soir", [[10, 14]]], ["Aprèm + soir", [[4, 14]]]];
   const html = `
     <div class="stack">
-      <div class="chips">${PRESETS.map(([l], i) => `<button class="chip" data-p="${i}">${l}</button>`).join("")}</div>
-      <div class="hour-grid">${HOURS.map((h) => `<button class="hour ${sel.has(h) ? "on" : ""}" data-h="${h}">${hourLabel(h)}<small>–${hourLabel((h + 1) % 24)}</small></button>`).join("")}</div>
-      <div class="tiny muted" id="sum"></div>
+      <div class="tl-big"><span id="prev"></span>${tlScale()}</div>
+      <div id="ranges" class="stack" style="gap:8px"></div>
+      <button class="btn block ghost" id="addR" style="border:1px dashed var(--line2)">${icon("plus")} Ajouter une plage</button>
+      <div class="chips" style="flex-wrap:wrap">${PRESETS.map(([l], i) => `<button class="chip" data-p="${i}">${l}</button>`).join("")}</div>
       <div class="divider" style="margin:4px 0"></div>
       <div class="small muted">Copier sur</div>
       <div class="chips" style="flex-wrap:wrap">${DAYS.map((d, i) => i === w ? "" : `<button class="chip" data-copy="${i}">${d}</button>`).join("")}</div>
       <button class="btn primary block" id="save">Enregistrer</button>
     </div>`;
   openModal(cap(DAYS_LONG[w]), html, (m, close) => {
-    const refresh = () => {
-      $$("[data-h]", m).forEach((b) => b.classList.toggle("on", sel.has(+b.dataset.h)));
-      const r = runs([...sel]);
-      $("#sum", m).textContent = r.length ? `Dispo : ${r.map(rangeLabel).join(", ")}` : "Pas dispo ce jour-là";
+    const toSet = () => { const st = new Set(); ranges.forEach(([a, b]) => { for (let i = a; i < b; i++) st.add(HOURS[i]); }); return st; };
+    const draw = () => {
+      const st = toSet();
+      $("#prev", m).innerHTML = timeline(HOURS.map((h) => (st.has(h) ? 1 : 0)), 1);
+      $("#ranges", m).innerHTML = ranges.length ? ranges.map(([a, b], k) => `<div class="range-row">
+        <span class="muted small">De</span>
+        <select class="input" data-s="${k}">${HOURS.map((h, i) => (i < 15 ? `<option value="${i}" ${i === a ? "selected" : ""}>${hourLabel(h)}</option>` : "")).join("")}</select>
+        <span class="muted small">à</span>
+        <select class="input" data-e="${k}">${HOURS.map((_, i) => (i + 1 > a ? `<option value="${i + 1}" ${i + 1 === b ? "selected" : ""}>${slotEnd(i + 1)}</option>` : "")).join("")}</select>
+        <button class="btn icon ghost sm" data-rm="${k}" aria-label="Retirer">${icon("x")}</button></div>`).join("")
+        : '<div class="center muted small" style="padding:8px 0">Pas dispo</div>';
+      $$("[data-s]", m).forEach((sel) => sel.onchange = () => { const k = +sel.dataset.s; ranges[k][0] = +sel.value; if (ranges[k][1] <= ranges[k][0]) ranges[k][1] = ranges[k][0] + 1; draw(); });
+      $$("[data-e]", m).forEach((sel) => sel.onchange = () => { ranges[+sel.dataset.e][1] = +sel.value; draw(); });
+      $$("[data-rm]", m).forEach((b) => b.onclick = () => { ranges.splice(+b.dataset.rm, 1); haptic(8); draw(); });
     };
-    refresh();
-    $$("[data-h]", m).forEach((b) => b.onclick = () => { haptic(8); const h = +b.dataset.h; sel.has(h) ? sel.delete(h) : sel.add(h); refresh(); });
-    $$("[data-p]", m).forEach((b) => b.onclick = () => { sel.clear(); PRESETS[+b.dataset.p][1].forEach((h) => sel.add(h)); refresh(); });
+    draw();
+    $("#addR", m).onclick = () => {
+      const last = ranges.length ? Math.max(...ranges.map((r) => r[1])) : 10;
+      const a = Math.min(last >= 15 ? 10 : last, 14);
+      ranges.push([a, Math.min(16, a + 3)]); haptic(8); draw();
+    };
+    $$("[data-p]", m).forEach((b) => b.onclick = () => { ranges = PRESETS[+b.dataset.p][1].map((r) => [...r]); haptic(8); draw(); });
     $$("[data-copy]", m).forEach((b) => b.onclick = () => { const d = +b.dataset.copy; copyTo.has(d) ? copyTo.delete(d) : copyTo.add(d); b.classList.toggle("on", copyTo.has(d)); });
     $("#save", m).onclick = () => act(async () => {
+      const sel = toSet();
       const days = [w, ...copyTo];
       ok(await sb.from("ph_availability").delete().eq("member_id", S.me.id).in("weekday", days));
       const ins = days.flatMap((d) => [...sel].map((h) => ({ member_id: S.me.id, weekday: d, hour: h })));
