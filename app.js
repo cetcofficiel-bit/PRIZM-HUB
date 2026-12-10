@@ -595,149 +595,133 @@ function openEventForm(e = null, pre = {}) {
 // ============================================================
 async function pageDispos(el) {
   const rows = ok(await sb.from("ph_availability").select("*")) || [];
-  const key = (w, h) => `${w}-${h}`;
   const byMember = new Map();
-  rows.forEach((r) => { if (!byMember.has(r.member_id)) byMember.set(r.member_id, new Set()); byMember.get(r.member_id).add(key(r.weekday, r.hour)); });
-  const mineSaved = new Set(byMember.get(S.me.id) || []);
-  const mine = new Set(mineSaved);
+  rows.forEach((r) => {
+    if (!byMember.has(r.member_id)) byMember.set(r.member_id, Array.from({ length: 7 }, () => new Set()));
+    byMember.get(r.member_id)[r.weekday].add(r.hour);
+  });
+  const daysOf = (mid) => byMember.get(mid) || Array.from({ length: 7 }, () => new Set());
+  const mine = daysOf(S.me.id);
   const tit = titulaires();
-  const today = wdIdx(new Date());
-  const noFill = S.members.filter((m) => m.status !== "staff" && !byMember.get(m.id)?.size);
-
-  const header = `<div></div>${DAYS.map((d, i) => `<div class="hd ${i === today ? "today" : ""}">${d}</div>`).join("")}`;
-  const hourRow = (h, cells) => `${h === 0 ? '<div class="sep"></div>' : ""}<div class="hr">${hourLabel(h)}</div>${cells}`;
-
-  function teamGrid() {
-    const n = tit.length;
-    return `<div class="avail view">${header}${HOURS.map((h) => hourRow(h, DAYS.map((_, w) => {
-      const c = tit.filter((m) => byMember.get(m.id)?.has(key(w, h))).length;
-      const full = n > 0 && c === n;
-      const bg = full ? "" : c ? `background:rgba(255,255,255,${0.06 + (c / Math.max(n, 1)) * 0.32});border-color:transparent` : "";
-      return `<div class="c lvl ${full ? "full" : ""}" style="${bg}" data-w="${w}" data-h="${h}">${c || ""}</div>`;
-    }).join(""))).join("")}</div>`;
-  }
-  function myGrid() {
-    return `<div class="avail" id="mygrid">${header}${HOURS.map((h) => hourRow(h, DAYS.map((_, w) =>
-      `<div class="c ${mine.has(key(w, h)) ? "on" : ""}" data-w="${w}" data-h="${h}"></div>`).join(""))).join("")}</div>`;
-  }
-
-  // Créneaux où tous les titulaires sont dispo (blocs d'au moins 1 h)
-  function bestSlots(minCount) {
-    const out = [];
-    for (let w = 0; w < 7; w++) {
-      let run = [];
-      const flush = () => { if (run.length) out.push({ w, hours: run, count: Math.min(...run.map((x) => x.c)) }); run = []; };
-      HOURS.forEach((h) => {
-        const c = tit.filter((m) => byMember.get(m.id)?.has(key(w, h))).length;
-        if (c >= minCount) run.push({ h, c }); else flush();
-      });
-      flush();
-    }
-    return out.sort((a, b) => b.hours.length - a.hours.length || a.w - b.w);
-  }
   const n = tit.length;
-  let slots = n ? bestSlots(n) : [];
-  let partial = false;
-  if (n > 1 && !slots.length) { slots = bestSlots(n - 1); partial = true; }
+  const today = wdIdx(new Date());
+  const noFill = S.members.filter((m) => m.status !== "staff" && !daysOf(m.id).some((d) => d.size));
+
+  // Titulaires dispo à une heure donnée
+  const freeAt = (w, h) => tit.filter((m) => daysOf(m.id)[w].has(h));
+  // Plages où au moins `min` titulaires sont là
+  const teamRuns = (w, min) => runs(HOURS.filter((h) => freeAt(w, h).length >= min));
+
+  const myRows = DAYS_LONG.map((d, w) => {
+    const r = runs(HOURS.filter((h) => mine[w].has(h)));
+    return `<button class="day-row ${w === today ? "today" : ""}" data-day="${w}">
+      <span class="day-name">${cap(d)}</span>
+      <span class="day-val ${r.length ? "" : "dim"}">${r.length ? r.map(rangeLabel).join(", ") : "Pas dispo"}</span>
+      ${icon("edit", "dim")}</button>`;
+  }).join("");
+
+  const teamRows = DAYS_LONG.map((d, w) => {
+    const full = n ? teamRuns(w, n) : [];
+    const almost = n > 1 ? teamRuns(w, n - 1).filter((r) => !full.some((f) => f[0] === r[0] && f.length === r.length)) : [];
+    const chips = full.map((r) => `<span class="pill full">${rangeLabel(r)}</span>`).join("")
+      + almost.slice(0, 2).map((r) => `<span class="pill">${rangeLabel(r)} <small>${n - 1}/${n}</small></span>`).join("");
+    return `<button class="day-row ${w === today ? "today" : ""}" data-tday="${w}">
+      <span class="day-name">${cap(d)}</span>
+      <span class="day-val">${chips || '<span class="dim">Aucun créneau commun</span>'}</span>
+      ${icon("back", "dim chev")}</button>`;
+  }).join("");
 
   el.innerHTML = `
     <div class="page-head"><h1>Dispos</h1></div>
     <div class="seg" style="margin-bottom:16px"><button data-v="moi" class="${S.dispoView === "moi" ? "on" : ""}">Moi</button><button data-v="equipe" class="${S.dispoView === "equipe" ? "on" : ""}">Équipe</button></div>
     ${S.dispoView === "moi" ? `
       <div class="card narrow">
-        <div class="card-title"><h2>Ma semaine type</h2><span class="tiny muted" id="saveState">${mine.size ? `${mine.size} h` : ""}</span></div>
-        <div class="avail-wrap">${myGrid()}</div>
-        <div class="row" style="margin-top:14px">
-          <button class="btn sm" data-preset="soirs">Soirs en semaine</button>
-          <button class="btn sm ghost" data-preset="clear">Effacer</button>
-        </div>` : `
-      <div class="grid two">
-        <div class="card">
-          <div class="card-title"><h2>Titulaires dispo</h2><span class="tiny muted">${n}</span></div>
-          <div class="avail-wrap">${teamGrid()}</div>
-        </div>
-        <div class="card"><h2>Créneaux communs${partial ? ` <span class="tiny muted">(${n - 1}/${n})</span>` : ""}</h2>
-          ${slots.length ? slots.slice(0, 5).map((s, i) => {
-            const h0 = s.hours[0].h, h1 = (s.hours[s.hours.length - 1].h + 1) % 24;
-            return `<div class="slot"><div><b>${cap(DAYS_LONG[s.w])}</b> <span class="mono muted">${hourLabel(h0)}–${hourLabel(h1)}</span></div>
-              <button class="btn sm" data-plan="${i}">Planifier</button></div>`;
-          }).join("") : `<div class="muted small">Aucun pour l'instant.</div>`}
-          ${noFill.length ? `<div class="tiny dim" style="margin-top:10px">Pas rempli : ${noFill.map((m) => esc(m.display_name)).join(", ")}</div>` : ""}
-        </div>
+        <div class="card-title"><h2>Quand es-tu dispo d'habitude ?</h2></div>
+        <div class="day-list">${myRows}</div>
+      </div>` : `
+      <div class="card narrow">
+        <div class="card-title"><h2>Quand les ${n || ""} titulaires sont dispo</h2></div>
+        <div class="day-list">${teamRows}</div>
+        ${noFill.length ? `<div class="tiny dim" style="margin-top:12px">Pas encore rempli : ${noFill.map((m) => esc(m.display_name)).join(", ")}</div>` : ""}
       </div>`}`;
 
   $$("[data-v]", el).forEach((b) => b.onclick = () => { S.dispoView = b.dataset.v; route(); });
+  $$("[data-day]", el).forEach((b) => b.onclick = () => openDayEditor(+b.dataset.day, mine));
+  $$("[data-tday]", el).forEach((b) => b.onclick = () => openTeamDay(+b.dataset.tday, freeAt, n));
+}
 
-  if (S.dispoView === "equipe") {
-    $$(".c.lvl", el).forEach((c) => c.addEventListener("click", () => {
-      const w = +c.dataset.w, h = +c.dataset.h;
-      const who = S.members.filter((m) => byMember.get(m.id)?.has(key(w, h)));
-      const absent = S.members.filter((m) => m.status !== "staff" && !byMember.get(m.id)?.has(key(w, h)));
-      openModal(`${cap(DAYS_LONG[w])} · ${hourLabel(h)}`, `
-        <div class="section-label" style="margin-top:0">Dispo</div>${who.length ? who.map((m) => `<div class="mrow">${avatar(m, "sm")}<span class="name grow">${esc(m.display_name)}</span><span class="tiny muted">${STATUS[m.status]}</span></div>`).join("") : '<div class="muted small">Personne</div>'}
-        <div class="section-label">Pas dispo</div>${absent.length ? absent.map((m) => `<div class="mrow">${avatar(m, "sm")}<span class="name grow dim">${esc(m.display_name)}</span></div>`).join("") : '<div class="muted small">—</div>'}
-        <button class="btn primary block" id="plan" style="margin-top:16px">Planifier un pracc à ${hourLabel(h)}</button>`,
-      (m, close) => { $("#plan", m).onclick = () => { close(); openEventForm(null, { date: nextDateFor(w, h), time: `${pad(h)}:00` }); }; });
-    }));
-    $$("[data-plan]", el).forEach((b) => b.onclick = () => {
-      const s = slots[+b.dataset.plan];
-      const h = s.hours[0].h;
-      openEventForm(null, { date: nextDateFor(s.w, h), time: `${pad(h)}:00`, duration: Math.min(s.hours.length, 3) * 60 });
-    });
-    return;
-  }
-
-  // --- Ma grille : peinture au doigt / à la souris ---
-  const grid = $("#mygrid", el);
-  let painting = null, saveTimer = null;
-  const apply = (c) => {
-    if (!c?.dataset?.w) return;
-    const k = key(c.dataset.w, c.dataset.h);
-    if (painting === "add") mine.add(k); else mine.delete(k);
-    c.classList.toggle("on", painting === "add");
-  };
-  grid.addEventListener("pointerdown", (ev) => {
-    const c = ev.target.closest(".c"); if (!c) return;
-    ev.preventDefault();
-    painting = c.classList.contains("on") ? "del" : "add";
-    apply(c);
+// Regroupe des heures (dans l'ordre de HOURS) en plages continues
+function runs(hours) {
+  const out = [];
+  let cur = [];
+  HOURS.forEach((h) => {
+    if (hours.includes(h)) cur.push(h);
+    else if (cur.length) { out.push(cur); cur = []; }
   });
-  grid.addEventListener("pointermove", (ev) => {
-    if (!painting) return;
-    const c = document.elementFromPoint(ev.clientX, ev.clientY)?.closest?.(".c");
-    if (c && grid.contains(c)) apply(c);
-  });
-  const end = () => { if (!painting) return; painting = null; scheduleSave(); };
-  window.addEventListener("pointerup", end, { once: false });
-  grid.addEventListener("pointercancel", end);
+  if (cur.length) out.push(cur);
+  return out;
+}
+const rangeLabel = (r) => `${hourLabel(r[0])}–${hourLabel((r[r.length - 1] + 1) % 24)}`;
 
-  function scheduleSave() {
-    clearTimeout(saveTimer);
-    $("#saveState", el).textContent = "…";
-    saveTimer = setTimeout(save, 500);
-  }
-  async function save() {
-    const add = [...mine].filter((k) => !mineSaved.has(k));
-    const del = [...mineSaved].filter((k) => !mine.has(k));
-    try {
-      if (add.length) ok(await sb.from("ph_availability").insert(add.map((k) => { const [w, h] = k.split("-").map(Number); return { member_id: S.me.id, weekday: w, hour: h }; })));
-      if (del.length) {
-        const cond = del.map((k) => { const [w, h] = k.split("-"); return `and(weekday.eq.${w},hour.eq.${h})`; }).join(",");
-        ok(await sb.from("ph_availability").delete().eq("member_id", S.me.id).or(cond));
-      }
-      add.forEach((k) => mineSaved.add(k)); del.forEach((k) => mineSaved.delete(k));
-      const st = $("#saveState", el); if (st) st.textContent = `✓ ${mine.size} h / semaine`;
-    } catch (e) { toast(friendlyError(e), true); }
-  }
-  $$("[data-preset]", el).forEach((b) => b.onclick = () => {
-    const p = b.dataset.preset;
-    if (p === "clear") mine.clear();
-    if (p === "soirs") for (let w = 0; w < 5; w++) [20, 21, 22, 23].forEach((h) => mine.add(key(w, h)));
-    if (p === "we") for (const w of [5, 6]) [14, 15, 16, 17, 18, 19, 20, 21, 22, 23].forEach((h) => mine.add(key(w, h)));
-    $$(".c", grid).forEach((c) => c.classList.toggle("on", mine.has(key(c.dataset.w, c.dataset.h))));
-    scheduleSave();
+// Éditeur d'une journée : je coche les heures où je suis dispo
+function openDayEditor(w, mine) {
+  const sel = new Set(mine[w]);
+  const copyTo = new Set();
+  const PRESETS = [["Pas dispo", []], ["Aprèm", [14, 15, 16, 17]], ["Soir", [20, 21, 22, 23]], ["Aprèm + soir", [14, 15, 16, 17, 18, 19, 20, 21, 22, 23]]];
+  const html = `
+    <div class="stack">
+      <div class="chips">${PRESETS.map(([l], i) => `<button class="chip" data-p="${i}">${l}</button>`).join("")}</div>
+      <div class="hour-grid">${HOURS.map((h) => `<button class="hour ${sel.has(h) ? "on" : ""}" data-h="${h}">${hourLabel(h)}<small>–${hourLabel((h + 1) % 24)}</small></button>`).join("")}</div>
+      <div class="tiny muted" id="sum"></div>
+      <div class="divider" style="margin:4px 0"></div>
+      <div class="small muted">Pareil pour d'autres jours :</div>
+      <div class="chips" style="flex-wrap:wrap">${DAYS.map((d, i) => i === w ? "" : `<button class="chip" data-copy="${i}">${d}</button>`).join("")}</div>
+      <button class="btn primary block" id="save">Enregistrer</button>
+    </div>`;
+  openModal(cap(DAYS_LONG[w]), html, (m, close) => {
+    const refresh = () => {
+      $$("[data-h]", m).forEach((b) => b.classList.toggle("on", sel.has(+b.dataset.h)));
+      const r = runs([...sel]);
+      $("#sum", m).textContent = r.length ? `Dispo : ${r.map(rangeLabel).join(", ")}` : "Pas dispo ce jour-là";
+    };
+    refresh();
+    $$("[data-h]", m).forEach((b) => b.onclick = () => { const h = +b.dataset.h; sel.has(h) ? sel.delete(h) : sel.add(h); refresh(); });
+    $$("[data-p]", m).forEach((b) => b.onclick = () => { sel.clear(); PRESETS[+b.dataset.p][1].forEach((h) => sel.add(h)); refresh(); });
+    $$("[data-copy]", m).forEach((b) => b.onclick = () => { const d = +b.dataset.copy; copyTo.has(d) ? copyTo.delete(d) : copyTo.add(d); b.classList.toggle("on", copyTo.has(d)); });
+    $("#save", m).onclick = () => act(async () => {
+      const days = [w, ...copyTo];
+      ok(await sb.from("ph_availability").delete().eq("member_id", S.me.id).in("weekday", days));
+      const ins = days.flatMap((d) => [...sel].map((h) => ({ member_id: S.me.id, weekday: d, hour: h })));
+      if (ins.length) ok(await sb.from("ph_availability").insert(ins));
+      close(); route();
+    }, "Dispos enregistrées");
   });
 }
+
+// Détail équipe d'une journée : qui est là, heure par heure
+function openTeamDay(w, freeAt, n) {
+  const list = HOURS.map((h) => {
+    const free = freeAt(w, h);
+    const missing = titulaires().filter((m) => !free.includes(m));
+    return { h, free, missing };
+  }).filter((x) => x.free.length);
+  const full = n ? runs(HOURS.filter((h) => freeAt(w, h).length >= n)) : [];
+  openModal(cap(DAYS_LONG[w]), `
+    ${list.length ? list.map(({ h, free, missing }) => `<div class="mrow">
+      <span class="mono" style="width:46px;font-weight:600">${hourLabel(h)}</span>
+      <div class="grow small">${free.length === n ? '<span class="badge prism">Tous là</span>' : `<span class="muted">Manque ${missing.map((m) => esc(m.display_name)).join(", ")}</span>`}</div>
+      <span class="tiny muted mono">${free.length}/${n}</span></div>`).join("")
+    : '<div class="muted small">Aucun titulaire dispo ce jour-là.</div>'}
+    ${full.length ? `<button class="btn primary block" id="plan" style="margin-top:16px">Planifier un pracc ${rangeLabel(full[0])}</button>` : ""}`,
+  (m, close) => {
+    $("#plan", m)?.addEventListener("click", () => {
+      const r = full[0];
+      close();
+      openEventForm(null, { date: nextDateFor(w, r[0]), time: `${pad(r[0])}:00`, duration: Math.min(r.length, 3) * 60 });
+    });
+  });
+}
+
 // Prochaine date (YYYY-MM-DD) pour un jour de semaine + heure (00h/01h = nuit suivante)
 function nextDateFor(w, h) {
   const d = new Date();
