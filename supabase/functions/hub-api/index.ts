@@ -89,6 +89,20 @@ async function syncMember(db: any, key: string, m: any) {
     const { error } = await db.from("ph_stats").upsert(rows.map((r: any) => ({ ...r, member_id: m.id })));
     if (error) throw error;
   }
+  // 3. Rang compétitif actuel (v3, repli v2)
+  let rank: any = null;
+  try {
+    const j = await henrik(key, `/v3/by-puuid/mmr/${region}/pc/${puuid}`);
+    const c = j.data?.current ?? {};
+    rank = { rank_tier: c.tier?.id ?? null, rank_name: c.tier?.name ?? null, rank_rr: c.rr ?? null, rank_elo: c.elo ?? null, rank_peak: j.data?.peak?.tier?.name ?? null };
+  } catch (_) {
+    try {
+      const j = await henrik(key, `/v2/by-puuid/mmr/${region}/${puuid}`);
+      const c = j.data?.current_data ?? {};
+      rank = { rank_tier: c.currenttier ?? null, rank_name: c.currenttierpatched ?? null, rank_rr: c.ranking_in_tier ?? null, rank_elo: c.elo ?? null, rank_peak: j.data?.highest_rank?.patched_tier ?? null };
+    } catch (_) { /* pas de rang (jamais classé) */ }
+  }
+  if (rank) await db.from("ph_members").update({ ...rank, rank_updated_at: new Date().toISOString() }).eq("id", m.id);
   return rows.length;
 }
 

@@ -539,3 +539,32 @@ a.card:active, .agent-card:active, .map-card:active, .match:active, .wev:active,
 .agent-ic.xs { width: 18px; height: 18px; border-radius: 5px; }
 .match-sheet.w, .match-sheet.l { color: var(--text); font-weight: 400; }
 .match-sheet.w .ms-score b { color: var(--ok); } .match-sheet.l .ms-score b { color: var(--no); }
+
+/* ===== Évolution ACS en barres ===== */
+.trend-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 16px; }
+.trend-row > div { display: flex; flex-direction: column; padding: 10px 12px; border-radius: 12px; background: rgba(0, 0, 0, .3); border: 1px solid var(--line); min-width: 0; }
+.trend-row b { font-family: var(--head); font-size: 1.35rem; font-weight: 700; letter-spacing: -.02em; }
+.trend-row b.up { color: var(--ok); } .trend-row b.down { color: var(--no); }
+.trend-row small { font-size: .7rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bars { position: relative; height: 150px; display: flex; align-items: flex-end; gap: 4px; padding-top: 20px; border-bottom: 1px solid var(--line2); }
+.barcol { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; background: none; border: 0; padding: 0; position: relative; cursor: pointer; }
+.bfill { width: 100%; max-width: 26px; border-radius: 6px 6px 2px 2px; background: var(--dim); transition: filter .2s, transform .2s var(--ease); transform-origin: bottom; animation: grow .6s var(--ease) both; }
+.bfill.w { background: linear-gradient(180deg, #a9e6c5, #5fae86); }
+.bfill.l { background: linear-gradient(180deg, #f0b1b1, #b86a6a); }
+.bval { position: absolute; top: -2px; font-size: .7rem; font-weight: 600; color: var(--text); opacity: 0; transform: translateY(4px); transition: all .2s var(--ease); pointer-events: none; }
+.barcol:hover .bfill, .barcol:focus-visible .bfill { filter: brightness(1.2); }
+.barcol:hover .bval, .barcol:focus-visible .bval { opacity: 1; transform: none; }
+.barcol:hover::after { content: ""; position: absolute; inset: 0 -2px; border-radius: 8px; background: rgba(255, 255, 255, .05); z-index: -1; }
+.bavg { position: absolute; left: 0; right: 0; border-top: 1px dashed rgba(255, 255, 255, .35); pointer-events: none; z-index: 1; }
+.bavg span { position: absolute; right: 0; top: -18px; font-size: .68rem; color: var(--muted); background: rgba(14, 14, 14, .85); padding: 1px 6px; border-radius: 6px; }
+@keyframes grow { from { transform: scaleY(0); } }
+@media (min-width: 900px) { .bars { height: 190px; gap: 8px; } .bval { opacity: .75; transform: none; } }
+
+/* Rang */
+.rank-badge { display: inline-flex; align-items: center; gap: 6px; font-size: .78rem; color: var(--muted); margin-top: 3px; }
+.rank-badge .rb-ic { width: 20px; height: 20px; object-fit: contain; flex: none; }
+.rank-badge b { color: var(--text); font-weight: 600; }
+.rank-badge small { margin-left: 5px; color: var(--muted); }
+.rank-badge.none .rb-ic { border-radius: 50%; border: 1.5px dashed var(--dim); width: 16px; height: 16px; }
+.rank-badge.big { font-size: .95rem; padding: 6px 12px 6px 6px; border-radius: 12px; background: rgba(0, 0, 0, .4); border: 1px solid var(--line2); }
+.rank-badge.big .rb-ic { width: 32px; height: 32px; }

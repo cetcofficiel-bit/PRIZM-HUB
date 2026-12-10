@@ -1,5 +1,5 @@
 // PRIZM-HUB service worker : hors-ligne basique + notifications push
-const CACHE = "prizm-hub-v9";
+const CACHE = "prizm-hub-v10";
 const SHELL = ["./", "index.html", "styles.css", "app.js", "bg.js", "config.js", "manifest.webmanifest",
   "assets/logo.png", "assets/badge-96.png", "assets/icon-192.png", "assets/icon-512.png", "assets/favicon.png"];
 

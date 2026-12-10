@@ -1192,23 +1192,34 @@ async function gameAssets() {
   if (S.assets) return S.assets;
   try {
     const c = JSON.parse(localStorage.getItem("ph_assets") || "null");
-    if (c && Date.now() - c.t < 7 * 864e5) return (S.assets = c.d);
+    if (c && c.v === 2 && Date.now() - c.t < 7 * 864e5) return (S.assets = c.d);
   } catch (_) {}
   try {
-    const [a, m] = await Promise.all([
+    const [a, m, t] = await Promise.all([
       fetch(`${VAPI}/agents?isPlayableCharacter=true`).then((r) => r.json()),
       fetch(`${VAPI}/maps`).then((r) => r.json()),
+      fetch(`${VAPI}/competitivetiers`).then((r) => r.json()).catch(() => ({ data: [] })),
     ]);
+    const tiers = (t.data || []).at(-1)?.tiers || [];
     const d = {
       agents: Object.fromEntries((a.data || []).map((x) => [x.displayName.toLowerCase(), {
         icon: x.displayIcon, bust: x.bustPortrait || x.fullPortrait, role: x.role?.displayName,
         color: x.backgroundGradientColors?.[0] ? `#${x.backgroundGradientColors[0].slice(0, 6)}` : null,
       }])),
       maps: Object.fromEntries((m.data || []).map((x) => [x.displayName.toLowerCase(), { banner: x.listViewIcon, splash: x.splash }])),
+      tiers: Object.fromEntries(tiers.filter((x) => x.largeIcon).map((x) => [x.tier, { icon: x.largeIcon, color: x.color ? `#${x.color.slice(0, 6)}` : null }])),
     };
-    try { localStorage.setItem("ph_assets", JSON.stringify({ t: Date.now(), d })); } catch (_) {}
+    try { localStorage.setItem("ph_assets", JSON.stringify({ v: 2, t: Date.now(), d })); } catch (_) {}
     return (S.assets = d);
-  } catch (_) { return { agents: {}, maps: {} }; }
+  } catch (_) { return { agents: {}, maps: {}, tiers: {} }; }
+}
+const RANK_FR = { Iron: "Fer", Bronze: "Bronze", Silver: "Argent", Gold: "Or", Platinum: "Platine", Diamond: "Diamant", Ascendant: "Ascendant", Immortal: "Immortel", Radiant: "Radiant", Unrated: "Non classé", Unranked: "Non classé" };
+const rankFr = (n) => (n ? n.replace(/^(\w+)/, (w) => RANK_FR[w] || w) : "Non classé");
+function rankBadge(A, m, big = false) {
+  if (!m?.rank_tier || m.rank_tier < 3) return `<span class="rank-badge none ${big ? "big" : ""}"><span class="rb-ic"></span><span><b>Non classé</b></span></span>`;
+  const t = (A.tiers || {})[m.rank_tier] || {};
+  return `<span class="rank-badge ${big ? "big" : ""}">${t.icon ? `<img class="rb-ic" src="${esc(t.icon)}" alt="" loading="lazy">` : '<span class="rb-ic"></span>'}
+    <span><b>${esc(rankFr(m.rank_name))}</b>${m.rank_rr != null ? `<small>${m.rank_rr} RR</small>` : ""}</span></span>`;
 }
 const agentOf = (A, name) => A.agents[(name || "").toLowerCase()] || {};
 const mapOf = (A, name) => A.maps[(name || "").toLowerCase()] || {};
@@ -1221,34 +1232,27 @@ const mapBg = (A, name) => { const m = mapOf(A, name); return m.banner ? `style=
 
 function acsChart(list, A) {
   const pts = list.filter((s) => s.acs != null).slice().reverse();
-  if (pts.length < 2) return '<div class="muted small">Pas assez de parties.</div>';
-  const W = 600, H = 160, P = 10;
-  const max = Math.max(...pts.map((p) => p.acs)) * 1.1, min = Math.min(...pts.map((p) => p.acs)) * 0.85;
-  const x = (i) => P + (i / (pts.length - 1)) * (W - 2 * P), y = (v) => H - P - ((v - min) / (max - min || 1)) * (H - 2 * P);
-  const line = pts.map((p, i) => `${x(i).toFixed(1)},${y(p.acs).toFixed(1)}`).join(" ");
-  const avg = pts.reduce((a, p) => a + p.acs, 0) / pts.length;
-  return `<div class="chart-wrap">
-    <svg class="chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
-      <defs><linearGradient id="fillA" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".2"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient></defs>
-      <line x1="0" x2="${W}" y1="${y(avg)}" y2="${y(avg)}" stroke="rgba(255,255,255,.18)" stroke-dasharray="4 6" vector-effect="non-scaling-stroke"/>
-      <polygon points="${x(0)},${H} ${line} ${x(pts.length - 1)},${H}" fill="url(#fillA)"/>
-      <polyline class="chart-line" points="${line}" fill="none" stroke="#f4f4f4" stroke-width="2.5" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
-    </svg>
-    ${pts.map((p, i) => `<button class="cdot ${p.won ? "w" : p.won === false ? "l" : ""}" style="left:${(x(i) / W) * 100}%;top:${(y(p.acs) / H) * 100}%" data-match="${esc(p.match_id)}"
-      data-tip="${esc(`${p.acs} ACS · ${p.agent || "?"} · ${p.map || "?"} · ${p.won ? "Victoire" : p.won === false ? "Défaite" : ""}`)}" aria-label="Partie"></button>`).join("")}
-    <div class="ctip hidden"></div>
-  </div>
-  <div class="row between tiny muted" style="margin-top:8px"><span>Plus ancienne</span><span>Moyenne ${Math.round(avg)}</span><span>Plus récente</span></div>`;
-}
-function bindChart(el) {
-  const wrap = $(".chart-wrap", el); if (!wrap) return;
-  const tip = $(".ctip", wrap);
-  const show = (d) => { tip.textContent = d.dataset.tip; tip.classList.remove("hidden"); tip.style.left = d.style.left; tip.style.top = d.style.top; $$(".cdot", wrap).forEach((x) => x.classList.toggle("hot", x === d)); };
-  $$(".cdot", wrap).forEach((d) => {
-    d.addEventListener("pointerenter", () => show(d));
-    d.addEventListener("focus", () => show(d));
-  });
-  wrap.addEventListener("pointerleave", () => { tip.classList.add("hidden"); $$(".cdot", wrap).forEach((x) => x.classList.remove("hot")); });
+  if (pts.length < 2) return '<div class="muted small">Pas assez de parties pour une évolution.</div>';
+  const max = Math.max(...pts.map((p) => p.acs));
+  const avg = Math.round(pts.reduce((a, p) => a + p.acs, 0) / pts.length);
+  const best = pts.reduce((a, p) => (p.acs > a.acs ? p : a), pts[0]);
+  const k = Math.min(5, Math.floor(pts.length / 2));
+  const recent = pts.slice(-k), before = pts.slice(0, -k);
+  const mean = (a) => a.reduce((x, p) => x + p.acs, 0) / a.length;
+  const trend = before.length ? Math.round(((mean(recent) - mean(before)) / mean(before)) * 100) : 0;
+  return `<div class="trend-row">
+      <div><span class="tiny muted">Moyenne</span><b>${avg}</b></div>
+      <div><span class="tiny muted">Meilleure</span><b>${best.acs}</b><small>${esc(best.agent || "")}${best.map ? ` · ${esc(best.map)}` : ""}</small></div>
+      <div><span class="tiny muted">${k} dernières</span><b class="${trend > 0 ? "up" : trend < 0 ? "down" : ""}">${trend > 0 ? "↗ +" : trend < 0 ? "↘ " : "→ "}${trend}%</b></div>
+    </div>
+    <div class="bars">
+      <div class="bavg" style="bottom:${(avg / max) * 100}%"><span>moy. ${avg}</span></div>
+      ${pts.map((p) => `<button class="barcol" data-match="${esc(p.match_id)}" aria-label="${p.acs} ACS">
+        <span class="bval">${p.acs}</span>
+        <span class="bfill ${p.won ? "w" : p.won === false ? "l" : ""}" style="height:${Math.max(4, (p.acs / max) * 100)}%"></span>
+      </button>`).join("")}
+    </div>
+    <div class="row between tiny muted" style="margin-top:8px"><span>← plus ancienne</span><span>plus récente →</span></div>`;
 }
 function openMatchSheet(s, A) {
   const a = agentOf(A, s.agent), m = mapOf(A, s.map);
@@ -1288,11 +1292,10 @@ async function renderStats(el) {
   const maps = groupBy(base.filter((s) => !F.agent || s.agent === F.agent), "map");
   const main = F.agent || agents[0]?.key;
   const mainA = agentOf(A, main);
-  const team = players.map((m) => {
+  const team = players.filter((m) => m.riot_name).map((m) => {
     const list = pool.filter((x) => x.member_id === m.id).slice(0, 20);
     return { m, s: summarize(list), main: groupBy(list, "agent")[0]?.key };
-  }).filter((t) => t.s).sort((a, b) => b.s.acs - a.s.acs);
-  const maxAcs = Math.max(1, ...team.map((t) => t.s.acs));
+  }).sort((a, b) => ((b.m.rank_elo ?? -1) - (a.m.rank_elo ?? -1)) || ((b.s?.acs ?? 0) - (a.s?.acs ?? 0)));
   const teamMaps = Object.values((teamGames || []).filter((g) => g.score_them != null).reduce((acc, g) => {
     acc[g.map] ??= { map: g.map, n: 0, w: 0 };
     acc[g.map].n++; if (g.score_us > g.score_them) acc[g.map].w++;
@@ -1318,7 +1321,8 @@ async function renderStats(el) {
       <div class="ph-info">
         <div class="tiny muted">${esc(sel.riot_name)}#${esc(sel.riot_tag)}</div>
         <h2 class="hero-title">${esc(sel.display_name)}</h2>
-        ${main ? `<div class="small muted">Main ${esc(main)}${mainA.role ? ` · ${ROLE_FR[mainA.role] || mainA.role}` : ""}</div>` : ""}
+        <div style="margin:8px 0 6px">${rankBadge(A, sel, true)}</div>
+        ${main ? `<div class="small muted">Main ${esc(main)}${mainA.role ? ` · ${ROLE_FR[mainA.role] || mainA.role}` : ""}${sel.rank_peak ? ` · Pic ${esc(rankFr(sel.rank_peak))}` : ""}</div>` : ""}
         <div class="form-strip">${mine.slice(0, 10).map((s) => `<i class="${s.won ? "w" : s.won === false ? "l" : ""}"></i>`).join("")}</div>
       </div>
       <div class="stat-grid">
@@ -1354,11 +1358,12 @@ async function renderStats(el) {
       </button>`).join("")}</div>
     </div>`}
 
-    ${team.length ? `<div class="card"><div class="card-title"><h2>Classement de l'équipe</h2><span class="tiny muted">20 dernières parties</span></div>
+    ${team.length ? `<div class="card"><div class="card-title"><h2>Classement de l'équipe</h2><span class="tiny muted">par rang, puis stats</span></div>
       ${team.map((t, i) => `<button class="rank-row ${t.m.id === sel.id ? "on" : ""}" data-m="${t.m.id}">
-        <span class="rank">${i + 1}</span>${t.main ? agentIcon(A, t.main) : avatar(t.m, "sm")}
-        <div class="grow" style="text-align:left"><b>${esc(t.m.display_name)}</b><div class="rank-bar"><div style="width:${Math.round((t.s.acs / maxAcs) * 100)}%"></div></div></div>
-        <div class="rank-stats"><span><b>${t.s.acs}</b>ACS</span><span><b>${t.s.kd}</b>K/D</span><span><b>${t.s.wr}%</b>V</span></div></button>`).join("")}
+        <span class="rank">${i + 1}</span>
+        ${t.main ? agentIcon(A, t.main) : avatar(t.m, "sm")}
+        <div class="grow" style="text-align:left;min-width:0"><b class="ellipsis" style="display:block">${esc(t.m.display_name)}</b>${rankBadge(A, t.m)}</div>
+        ${t.s ? `<div class="rank-stats"><span><b>${t.s.acs}</b>ACS</span><span><b>${t.s.kd}</b>K/D</span><span class="desk-inline"><b>${t.s.wr}%</b>V</span></div>` : '<span class="tiny dim">pas de parties</span>'}</button>`).join("")}
     </div>` : ""}
 
     ${teamMaps.length ? `<div class="card"><div class="card-title"><h2>Maps de l'équipe</h2><span class="tiny muted">praccs · matchs · tournois</span></div>
@@ -1373,7 +1378,6 @@ async function renderStats(el) {
   $$("[data-fmap]", el).forEach((b) => b.onclick = () => { haptic(8); F.map = F.map === b.dataset.fmap ? null : b.dataset.fmap; route(); });
   $$("[data-clear]", el).forEach((b) => b.onclick = () => { F[b.dataset.clear] = null; route(); });
   $$("[data-match]", el).forEach((b) => b.onclick = () => { const m = base.find((x) => x.match_id === b.dataset.match); if (m) openMatchSheet(m, A); });
-  bindChart(el);
   setTimeout(() => animateCounters(el), 30);
   $$("[data-mode]", el).forEach((b) => b.onclick = () => { S.statsMode = b.dataset.mode; route(); });
   $("#sync", el).onclick = async (ev) => {
