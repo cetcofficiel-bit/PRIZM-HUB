@@ -14,11 +14,13 @@ const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { ...cors, "Content-Type": "application/json" } });
 
 const HENRIK = "https://api.henrikdev.xyz/valorant";
+const APP_URL = "https://cetcofficiel-bit.github.io/PRIZM-HUB/";
 
-function parseV4(match: any, name: string, tag: string) {
+// Le joueur est retrouvé par son identifiant Riot permanent (puuid), pas par son pseudo :
+// le pseudo affiché dans un match peut être différent du Riot ID saisi.
+function parseV4(match: any, puuid: string) {
   const md = match.metadata ?? {};
-  const p = (match.players ?? []).find((x: any) =>
-    x.name?.toLowerCase() === name.toLowerCase() && x.tag?.toLowerCase() === tag.toLowerCase());
+  const p = (match.players ?? []).find((x: any) => x.puuid === puuid);
   if (!p || !md.match_id) return null;
   const team = (match.teams ?? []).find((t: any) => t.team_id === p.team_id);
   const won = team?.rounds?.won ?? null, lost = team?.rounds?.lost ?? null;
@@ -38,10 +40,9 @@ function parseV4(match: any, name: string, tag: string) {
     won: team?.won ?? (won != null && lost != null ? won > lost : null),
   };
 }
-function parseV3(match: any, name: string, tag: string) {
+function parseV3(match: any, puuid: string) {
   const md = match.metadata ?? {};
-  const p = (match.players?.all_players ?? []).find((x: any) =>
-    x.name?.toLowerCase() === name.toLowerCase() && x.tag?.toLowerCase() === tag.toLowerCase());
+  const p = (match.players?.all_players ?? []).find((x: any) => x.puuid === puuid);
   if (!p || !md.matchid) return null;
   const team = match.teams?.[String(p.team).toLowerCase()] ?? {};
   const rounds = md.rounds_played || ((team.rounds_won ?? 0) + (team.rounds_lost ?? 0));
@@ -59,19 +60,36 @@ function parseV3(match: any, name: string, tag: string) {
   };
 }
 
-async function fetchMatches(key: string, region: string, name: string, tag: string) {
-  const n = encodeURIComponent(name), t = encodeURIComponent(tag);
-  const headers = { Authorization: key, Accept: "application/json" };
-  let res = await fetch(`${HENRIK}/v4/matches/${region}/pc/${n}/${t}?size=10`, { headers });
-  if (res.ok) {
-    const j = await res.json();
-    return (j.data ?? []).map((m: any) => parseV4(m, name, tag)).filter(Boolean);
-  }
+async function henrik(key: string, path: string) {
+  const res = await fetch(`${HENRIK}${path}`, { headers: { Authorization: key, Accept: "application/json" } });
   if (res.status === 401 || res.status === 403) throw new Error("Clé HenrikDev refusée");
-  res = await fetch(`${HENRIK}/v3/matches/${region}/${n}/${t}?size=10`, { headers });
+  if (res.status === 404) throw new Error("Riot ID introuvable");
+  if (res.status === 429) throw new Error("Trop de requêtes, réessaie dans 1 min");
   if (!res.ok) throw new Error(`HenrikDev ${res.status}`);
-  const j = await res.json();
-  return (j.data ?? []).map((m: any) => parseV3(m, name, tag)).filter(Boolean);
+  return res.json();
+}
+
+async function syncMember(db: any, key: string, m: any) {
+  // 1. Retrouver le compte (puuid + région réelle)
+  const acc = await henrik(key, `/v1/account/${encodeURIComponent(m.riot_name)}/${encodeURIComponent(m.riot_tag)}`);
+  const puuid = acc?.data?.puuid;
+  if (!puuid) throw new Error("Compte Riot introuvable");
+  const region = (acc.data.region || m.region || "eu").toLowerCase();
+  if (puuid !== m.riot_puuid) await db.from("ph_members").update({ riot_puuid: puuid }).eq("id", m.id);
+  // 2. Derniers matchs par puuid (repli sur l'ancienne version de l'API)
+  let rows: any[] = [];
+  try {
+    const j = await henrik(key, `/v4/by-puuid/matches/${region}/pc/${puuid}?size=10`);
+    rows = (j.data ?? []).map((x: any) => parseV4(x, puuid)).filter(Boolean);
+  } catch (_) {
+    const j = await henrik(key, `/v3/by-puuid/matches/${region}/${puuid}?size=10`);
+    rows = (j.data ?? []).map((x: any) => parseV3(x, puuid)).filter(Boolean);
+  }
+  if (rows.length) {
+    const { error } = await db.from("ph_stats").upsert(rows.map((r: any) => ({ ...r, member_id: m.id })));
+    if (error) throw error;
+  }
+  return rows.length;
 }
 
 Deno.serve(async (req) => {
@@ -99,35 +117,34 @@ Deno.serve(async (req) => {
   if (action === "test-push" && memberId) {
     const { data: subs } = await db.from("ph_push_subs").select("*").eq("member_id", memberId);
     const vapid = { publicKey: S.vapid_public, privateKey: S.vapid_private, subject: "mailto:prizm-hub@users.noreply.github.com" };
-    let ok = 0;
+    let okCount = 0;
     for (const s of subs ?? []) {
+      let code = 0, detail = "";
       try {
-        const code = await sendPush(s, { title: "PRIZM-HUB", body: "Les notifications marchent sur cet appareil ✅", url: "https://cetcofficiel-bit.github.io/PRIZM-HUB/" }, vapid, 600);
+        code = await sendPush(s, {
+          title: "PRIZM · Test", body: "Les rappels arrivent bien sur cet appareil.",
+          url: APP_URL, tag: "prizm-test",
+        }, vapid, 600);
         if (code === 404 || code === 410) await db.from("ph_push_subs").delete().eq("id", s.id);
-        else if (code < 300) ok++;
-      } catch (e) { console.error(e); }
+        if (code < 300) okCount++;
+        detail = `HTTP ${code}`;
+      } catch (e) { detail = String((e as Error).message ?? e); }
+      await db.from("ph_notif_log").insert({ member_id: memberId, kind: "test", channel: "push", ok: code > 0 && code < 300, detail });
     }
-    return json({ devices: subs?.length ?? 0, ok });
+    return json({ devices: subs?.length ?? 0, ok: okCount });
   }
 
   if (action === "sync-stats") {
-    if (!S.henrik_api_key) return json({ error: "Clé HenrikDev manquante (onglet Équipe > Réglages)" }, 400);
-    let q = db.from("ph_members").select("id,riot_name,riot_tag,region").not("riot_name", "is", null).not("riot_tag", "is", null);
+    if (!S.henrik_api_key) return json({ error: "Clé HenrikDev manquante (onglet Équipe)" }, 400);
+    let q = db.from("ph_members").select("id,riot_name,riot_tag,region,riot_puuid").not("riot_name", "is", null).not("riot_tag", "is", null);
     if (!isCron && body.only_me) q = q.eq("id", memberId!);
     const { data: members } = await q;
     const result: Record<string, unknown> = {};
     for (const m of members ?? []) {
-      try {
-        const rows = await fetchMatches(S.henrik_api_key, m.region || "eu", m.riot_name, m.riot_tag);
-        if (rows.length) {
-          const { error } = await db.from("ph_stats").upsert(rows.map((r: any) => ({ ...r, member_id: m.id })));
-          if (error) throw error;
-        }
-        result[m.id] = rows.length;
-      } catch (e) {
-        result[m.id] = String((e as Error).message ?? e);
-      }
+      try { result[m.id] = await syncMember(db, S.henrik_api_key, m); }
+      catch (e) { result[m.id] = String((e as Error).message ?? e); }
     }
+    await db.from("ph_status").upsert({ key: "stats", value: { result }, updated_at: new Date().toISOString() });
     return json({ ok: true, result });
   }
   return json({ error: "Action inconnue" }, 400);

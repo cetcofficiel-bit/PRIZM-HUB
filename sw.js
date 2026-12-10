@@ -1,7 +1,7 @@
 // PRIZM-HUB service worker : hors-ligne basique + notifications push
-const CACHE = "prizm-hub-v6";
+const CACHE = "prizm-hub-v7";
 const SHELL = ["./", "index.html", "styles.css", "app.js", "bg.js", "config.js", "manifest.webmanifest",
-  "assets/logo.png", "assets/icon-192.png", "assets/icon-512.png", "assets/favicon.png"];
+  "assets/logo.png", "assets/badge-96.png", "assets/icon-192.png", "assets/icon-512.png", "assets/favicon.png"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -27,18 +27,23 @@ self.addEventListener("fetch", (e) => {
 self.addEventListener("push", (e) => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch (_) { d = { body: e.data && e.data.text() }; }
-  e.waitUntil(self.registration.showNotification(d.title || "PRIZM-HUB", {
+  e.waitUntil(self.registration.showNotification(d.title || "PRIZM", {
     body: d.body || "",
     icon: "assets/icon-192.png",
-    badge: "assets/favicon.png",
+    badge: "assets/badge-96.png",
     tag: d.tag,
     renotify: !!d.tag,
+    vibrate: [80, 40, 80],
+    actions: (d.actions || []).slice(0, 2),
     data: { url: d.url || "./" },
   }));
 });
+
+// Clic sur la notification (ou sur un de ses boutons : Présent, Absent, Prêt, En retard)
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();
-  const url = e.notification.data && e.notification.data.url || "./";
+  let url = (e.notification.data && e.notification.data.url) || "./";
+  if (e.action) url += (url.includes("?") ? "&" : "?") + "do=" + encodeURIComponent(e.action);
   e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
     for (const c of list) {
       if ("focus" in c) { c.navigate(url).catch(() => {}); return c.focus(); }

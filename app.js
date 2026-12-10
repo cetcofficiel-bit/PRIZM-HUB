@@ -12,7 +12,7 @@ const sb = createClient(SUPABASE_URL, SUPABASE_KEY, {
 // ---------- État global ----------
 const S = {
   session: null, me: null, members: [], startedFor: null,
-  planTab: "avenir", dispoView: "moi", statsMember: null, statsMode: "compet",
+  planTab: "avenir", dispoView: "moi", statsMember: null, statsMode: "tous", weekOffset: 0,
   installPrompt: null, timers: [], lastRender: 0,
 };
 
@@ -59,6 +59,9 @@ const I = {
   copy: '<rect x="8" y="8" width="12" height="12" rx="1"/><path d="M16 8V4H4v12h4"/>',
   msg: '<path d="M4 5h16v11H9l-5 4z"/>',
   ban: '<circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  bellOff: '<path d="M8.5 5.2A6 6 0 0 1 18 11v4M6 11v5l-1.5 2H17M10 20.5a2 2 0 0 0 4 0M3 3l18 18"/>',
+  away: '<path d="M4 20h16M6 20V9l6-5 6 5v11M10 20v-5h4v5"/>',
 };
 const icon = (n, cls = "") => `<svg class="i ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${I[n]}</svg>`;
 
@@ -122,7 +125,10 @@ function openModal(title, html, onMount) {
   bg.innerHTML = `<div class="modal" role="dialog" aria-modal="true"><div class="grab"></div>
     <div class="modal-head"><h2>${esc(title)}</h2><button class="btn icon ghost" data-close aria-label="Fermer">${icon("x")}</button></div>
     <div class="modal-body">${html}</div></div>`;
-  const close = () => { bg.remove(); document.removeEventListener("keydown", onKey); };
+  const close = () => {
+    bg.remove(); document.removeEventListener("keydown", onKey);
+    if (S.rtPending && !$(".modal-bg")) { S.rtPending = false; setTimeout(route, 100); }
+  };
   const onKey = (e) => { if (e.key === "Escape") close(); };
   bg.addEventListener("click", (e) => { if (e.target === bg || e.target.closest("[data-close]")) close(); });
   document.addEventListener("keydown", onKey);
@@ -139,7 +145,7 @@ async function boot() {
   window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); S.installPrompt = e; });
   window.addEventListener("hashchange", () => { if (S.me) route(); });
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && S.me && Date.now() - S.lastRender > 60e3 && !$(".modal-bg")) route();
+    if (document.visibilityState === "visible" && S.me && (S.rtPending || Date.now() - S.lastRender > 60e3) && !$(".modal-bg")) { S.rtPending = false; route(); }
   });
   const { data } = await sb.auth.getSession();
   S.session = data.session;
@@ -154,22 +160,72 @@ async function boot() {
 async function start() {
   const uid = S.session?.user?.id || null;
   S.startedFor = uid;
-  if (!uid) { S.me = null; return renderLogin(); }
+  if (!uid) { S.me = null; stopRealtime(); return renderLogin(); }
+  // Ouverture instantanée : on affiche tout de suite la dernière version connue, puis on rafraîchit
+  const cached = readCache(uid);
+  if (cached && !$("#view")) {
+    S.me = cached.me; S.members = cached.members;
+    renderShell();
+    showSnapshot(location.hash || "#/");
+  }
   const me = await sb.from("ph_members").select("*").eq("id", uid).maybeSingle();
   if (S.startedFor !== uid) return;
-  if (me.error) { renderFatal(me.error); return; }
-  if (!me.data) return renderJoin();
+  if (me.error) { if (!cached) renderFatal(me.error); return; }
+  if (!me.data) { clearLocalCache(); return renderJoin(); }
   S.me = me.data;
   await loadMembers();
   syncDiscordProfile();
-  renderShell();
+  if (!$("#view")) renderShell();
   route();
+  startRealtime();
   refreshPushSubscription();
 }
 
 async function loadMembers() {
   S.members = sortMembers(ok(await sb.from("ph_members").select("*")) || []);
   S.me = member(S.session.user.id) || S.me;
+  try { localStorage.setItem("ph_cache", JSON.stringify({ uid: S.me.id, me: S.me, members: S.members })); } catch (_) {}
+}
+
+// ---------- Cache local (ouverture instantanée) ----------
+function readCache(uid) {
+  try { const c = JSON.parse(localStorage.getItem("ph_cache") || "null"); return c && c.uid === uid ? c : null; } catch (_) { return null; }
+}
+const SNAP_ROUTES = /^#\/(planning|dispos|progres(\/\w+)?|equipe)?$/;
+function saveSnapshot(hash, view) {
+  if (!SNAP_ROUTES.test(hash)) return;
+  try { const h = view.innerHTML; if (h.length < 200000) localStorage.setItem("ph_snap:" + hash, h); } catch (_) {}
+}
+function showSnapshot(hash) {
+  try {
+    const h = localStorage.getItem("ph_snap:" + hash);
+    if (h) { const v = $("#view"); v.innerHTML = h; v.classList.add("stale"); }
+  } catch (_) {}
+}
+function clearLocalCache() {
+  try { Object.keys(localStorage).filter((k) => k.startsWith("ph_snap:") || k === "ph_cache").forEach((k) => localStorage.removeItem(k)); } catch (_) {}
+}
+
+// ---------- Temps réel : l'écran se met à jour quand un coéquipier répond ----------
+function startRealtime() {
+  if (S.rt || !sb.channel) return;
+  const onChange = () => {
+    clearTimeout(S.rtTimer);
+    S.rtTimer = setTimeout(() => {
+      if (document.visibilityState !== "visible") { S.rtPending = true; return; }
+      const a = document.activeElement;
+      if ($(".modal-bg") || (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName))) { S.rtPending = true; return; }
+      S.rtPending = false;
+      route();
+    }, 700);
+  };
+  S.rt = sb.channel("prizm-live");
+  ["ph_events", "ph_rsvps", "ph_availability", "ph_absences"].forEach((table) =>
+    S.rt.on("postgres_changes", { event: "*", schema: "public", table }, onChange));
+  S.rt.subscribe();
+}
+function stopRealtime() {
+  if (S.rt) { try { sb.removeChannel(S.rt); } catch (_) {} S.rt = null; }
 }
 
 function discordMeta() {
@@ -264,7 +320,7 @@ function renderShell() {
 
 const ROUTES = [
   [/^#\/planning$/, (el) => pagePlanning(el)],
-  [/^#\/event\/([\w-]+)$/, (el, m) => pageEvent(el, m[1])],
+  [/^#\/event\/([\w-]+)(?:\?do=(\w+))?$/, (el, m) => pageEvent(el, m[1], m[2])],
   [/^#\/dispos$/, (el) => pageDispos(el)],
   [/^#\/progres(?:\/(stats|routine|retours))?$/, (el, m) => pageProgres(el, m[1] || "stats")],
   [/^#\/equipe$/, (el) => pageEquipe(el)],
@@ -293,7 +349,9 @@ async function route() {
   view.classList.toggle("view-enter", changed);
   view.replaceChildren(box);
   S.lastRender = Date.now();
-  if (!hash.startsWith("#/event")) window.scrollTo(0, 0);
+  view.classList.remove("stale");
+  if (changed) window.scrollTo(0, 0);
+  saveSnapshot(hash, view);
 }
 
 // ============================================================
@@ -332,8 +390,8 @@ function countsHTML(rs) {
   const c = counts(rs);
   return `<div class="counts"><span><i class="dot present"></i>${c.present}</span><span><i class="dot peut_etre"></i>${c.peut_etre}</span><span><i class="dot absent"></i>${c.absent}</span></div>`;
 }
-function evRow(e, rs, quick = false) {
-  const mine = rs.find((r) => r.member_id === S.me.id)?.status;
+function evRow(e, rs, quick = false, abs = []) {
+  const mine = effStatus(rs, abs, S.me.id, e).status;
   const present = rs.filter((r) => r.status === "present").length;
   const sub = [eventName(e) === TYPES[e.type] ? null : TYPES[e.type], e.map, e.score_us != null ? `${e.score_us}–${e.score_them}` : null].filter(Boolean).map(esc).join(" · ");
   const right = quick && !mine && !e.cancelled
@@ -347,49 +405,177 @@ function evRow(e, rs, quick = false) {
   </div>`;
 }
 
+// ---------- Absences, check-in, semaine (partagé) ----------
+async function fetchAbsences() {
+  return ok(await sb.from("ph_absences").select("*").gte("end_date", dayKey(Date.now() - 2 * 864e5)).order("start_date")) || [];
+}
+const absenceFor = (abs, mid, d) => { const k = dayKey(d); return (abs || []).find((a) => a.member_id === mid && a.start_date <= k && a.end_date >= k); };
+function effStatus(rs, abs, mid, e) {
+  const away = absenceFor(abs, mid, e.starts_at);
+  const r = rs.find((x) => x.member_id === mid && x.event_id === e.id);
+  if (away) return { status: "absent", away, r };
+  return { status: r?.status, r };
+}
+const inCheckinWindow = (e) => { const t = new Date(e.starts_at) - Date.now(); return !e.cancelled && t <= 2 * 3600e3 && t > -45 * 60e3; };
+const ABS_REASONS = ["Vacances", "Exams", "Malade", "Autre"];
+const fmtShort = (d) => new Date(d).toLocaleDateString("fr-FR", { day: "numeric", month: "short" });
+const absLabel = (a) => `${a.start_date === a.end_date ? fmtShort(a.start_date) : `${fmtShort(a.start_date)} → ${fmtShort(a.end_date)}`}${a.reason ? ` · ${esc(a.reason)}` : ""}`;
+
+async function setCheckin(eventId, checkin, late) {
+  const cur = ok(await sb.from("ph_rsvps").select("status").eq("event_id", eventId).eq("member_id", S.me.id).maybeSingle());
+  ok(await sb.from("ph_rsvps").upsert({
+    event_id: eventId, member_id: S.me.id,
+    status: cur?.status && cur.status !== "absent" ? cur.status : "present",
+    checkin, late_minutes: checkin === "retard" ? (late ?? 10) : null, checkin_at: new Date().toISOString(),
+  }));
+}
+function checkinHTML(e, r) {
+  const c = r?.checkin;
+  return `<div data-checkin="${e.id}">
+    <div class="rsvp two">
+      <button data-c="pret" class="present ${c === "pret" ? "on" : ""}">${icon("check")} Prêt</button>
+      <button data-c="retard" class="${c === "retard" ? "on" : ""}">${icon("clock")} En retard</button>
+    </div>
+    <div class="chips late ${c === "retard" ? "" : "hidden"}" style="margin-top:8px">${[5, 10, 15, 30].map((n) => `<button class="chip ${r?.late_minutes === n ? "on" : ""}" data-late="${n}">+${n} min</button>`).join("")}</div>
+  </div>`;
+}
+function bindCheckin(el, after) {
+  $$("[data-checkin]", el).forEach((box) => {
+    const id = box.dataset.checkin;
+    box.addEventListener("click", (ev) => {
+      const b = ev.target.closest("[data-c]"), l = ev.target.closest("[data-late]");
+      if (b) {
+        $$("[data-c]", box).forEach((x) => x.classList.toggle("on", x === b));
+        $(".late", box).classList.toggle("hidden", b.dataset.c !== "retard");
+        act(async () => { await setCheckin(id, b.dataset.c); after?.(); }, b.dataset.c === "pret" ? "Prêt ✓" : "Retard noté");
+      }
+      if (l) {
+        $$("[data-late]", box).forEach((x) => x.classList.toggle("on", x === l));
+        act(async () => { await setCheckin(id, "retard", +l.dataset.late); after?.(); }, `Retard : ${l.dataset.late} min`);
+      }
+    });
+  });
+}
+function lobbyHTML(e) {
+  if (!e.lobby) return "";
+  const isLink = /^https?:\/\//i.test(e.lobby);
+  return `<div class="lobby"><span class="tiny muted">Lobby</span>${isLink ? `<a class="grow mono ellipsis" href="${esc(e.lobby)}" target="_blank" rel="noopener">${esc(e.lobby)}</a>` : `<code class="grow">${esc(e.lobby)}</code>`}
+    <button class="btn icon ghost sm" data-copy-text="${esc(e.lobby)}" aria-label="Copier">${icon("copy")}</button></div>`;
+}
+function bindCopy(el) {
+  $$("[data-copy-text]", el).forEach((b) => b.onclick = () => act(async () => { await navigator.clipboard.writeText(b.dataset.copyText); }, "Copié"));
+}
+function weekStart(offset = 0) {
+  const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - wdIdx(d) + 7 * offset); return d;
+}
+function weekHTML(events, rsvps, ws, abs = []) {
+  return `<div class="week">${Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(ws); d.setDate(d.getDate() + i);
+    const k = dayKey(d);
+    const evs = events.filter((e) => dayKey(e.starts_at) === k);
+    const away = absenceFor(abs, S.me.id, d);
+    return `<div class="wday ${k === todayKey() ? "today" : ""}">
+      <div class="wd-head"><span>${DAYS[i]}</span><b>${d.getDate()}</b></div>
+      <div class="wd-body">${evs.map((e) => {
+        const st = effStatus(rsvps, abs, S.me.id, e).status;
+        return `<a class="wev ${e.cancelled ? "cancelled" : ""}" href="#/event/${e.id}"><span class="mono wtime">${fmtTime(e.starts_at)}</span><span class="wname">${esc(eventName(e))}</span><i class="dot ${st || "none"}"></i></a>`;
+      }).join("")}${away ? `<span class="wempty">Absent</span>` : (evs.length ? "" : '<span class="wempty">—</span>')}</div>
+    </div>`;
+  }).join("")}</div>`;
+}
+
 // ============================================================
-//  ACCUEIL
+//  ACCUEIL (tableau de bord)
 // ============================================================
 async function pageHome(el) {
   const now = Date.now();
-  const events = (ok(await sb.from("ph_events").select("*").eq("cancelled", false)
-    .gte("starts_at", new Date(now - 6 * 3600e3).toISOString())
-    .lte("starts_at", new Date(now + 21 * 864e5).toISOString())
-    .order("starts_at")) || []).filter((e) => eventEnd(e) > now);
-  const [rsvps, routine] = await Promise.all([fetchRsvps(events.map((e) => e.id)), loadRoutine(S.me.id)]);
+  const ws = weekStart(0);
+  const [upcoming, past, abs, routine, status] = await Promise.all([
+    sb.from("ph_events").select("*").eq("cancelled", false)
+      .gte("starts_at", new Date(Math.min(now - 6 * 3600e3, +ws)).toISOString())
+      .lte("starts_at", new Date(now + 21 * 864e5).toISOString()).order("starts_at").then(ok),
+    sb.from("ph_events").select("*").eq("cancelled", false)
+      .gte("starts_at", new Date(now - 60 * 864e5).toISOString()).lt("starts_at", new Date(now).toISOString())
+      .order("starts_at", { ascending: false }).then(ok),
+    fetchAbsences(),
+    loadRoutine(S.me.id),
+    S.me.is_admin ? sb.from("ph_status").select("*").eq("key", "reminders").maybeSingle().then(ok).catch(() => null) : null,
+  ]);
+  const events = (upcoming || []).filter((e) => eventEnd(e) > now);
+  const recent30 = (past || []).filter((e) => new Date(e.starts_at) > now - 30 * 864e5);
+  const rsvps = await fetchRsvps([...new Set([...(upcoming || []), ...recent30].map((e) => e.id))]);
   const rsOf = (id) => rsvps.filter((r) => r.event_id === id);
-  const myStatus = (id) => rsvps.find((r) => r.event_id === id && r.member_id === S.me.id)?.status;
   const next = events[0];
   const later = events.slice(1, 5);
   const first = S.me.display_name.split(/\s+/)[0];
   const pct = routine.items.length ? Math.round((routine.todayDone / routine.items.length) * 100) : 0;
+  const mineNext = next ? effStatus(rsvps, abs, S.me.id, next) : null;
+
+  // Forme récente + map pool (matchs/praccs/tournois avec score)
+  const scored = (past || []).filter((e) => COMPETITIVE_TYPES.includes(e.type) && e.score_us != null && e.score_them != null);
+  const form = scored.slice(0, 5);
+  const wins = scored.filter((e) => e.score_us > e.score_them).length;
+  // Présence sur 30 jours
+  const players = S.members.filter((m) => m.status !== "staff");
+  const presence = players.map((m) => {
+    const n = recent30.length;
+    const p = recent30.filter((e) => effStatus(rsvps, abs, m.id, e).status === "present").length;
+    return { m, n, pct: n ? Math.round((p / n) * 100) : null };
+  });
+  const stale = status && (Date.now() - new Date(status.updated_at) > 20 * 60e3 || status.value?.ok === false);
 
   el.innerHTML = `
     <div class="page-head"><h1>Salut ${esc(first)}</h1>
       <button class="btn icon" data-new aria-label="Nouvel événement">${icon("plus")}</button></div>
     <div class="stack">
+      ${stale ? `<div class="notice warn">${icon("info")}<div><b>Les rappels automatiques ne tournent plus</b><p>Dernier passage ${relTime(status.updated_at)}. Ouvre Équipe → Rappels automatiques.</p></div></div>` : ""}
       ${await pushNoticeHTML()}
-      ${next ? `
-      <div class="card hero">
-        <a href="#/event/${next.id}" class="block-link">
-          <div class="tiny muted">${relDay(next.starts_at)} · ${fmtTime(next.starts_at)}${next.map ? ` · ${esc(next.map)}` : ""}</div>
-          <h2 class="hero-title">${esc(eventName(next))}</h2>
+      <div class="dash">
+        ${next ? `
+        <div class="card hero span2">
+          <a href="#/event/${next.id}" class="block-link">
+            <div class="tiny muted">${relDay(next.starts_at)} · ${fmtTime(next.starts_at)}${next.map ? ` · ${esc(next.map)}` : ""}</div>
+            <h2 class="hero-title">${esc(eventName(next))}</h2>
+          </a>
+          <div class="countdown" id="cd"></div>
+          ${lobbyHTML(next)}
+          ${mineNext.away ? `<div class="notice" style="margin-top:4px">${icon("info")}<div><b>Tu es absent</b><p>${absLabel(mineNext.away)}</p></div></div>`
+            : inCheckinWindow(next) && mineNext.status !== "absent" ? checkinHTML(next, mineNext.r)
+            : rsvpButtons(next.id, mineNext.status)}
+        </div>` : `
+        <div class="card empty span2"><b>Rien de prévu</b><br><button class="btn primary" data-new>${icon("plus")} Créer un événement</button></div>`}
+
+        <a class="card routine-mini" href="#/progres/routine">
+          <div class="row between"><h2 style="margin:0">Routine</h2><span class="small muted mono">${routine.items.length ? `${routine.todayDone}/${routine.items.length}` : "À créer"}</span></div>
+          ${routine.items.length ? `<div class="progress" style="margin-top:14px"><div style="width:${pct}%"></div></div>
+            <div class="streak" style="margin-top:16px"><div class="num">${routine.streak}</div><div class="muted small">jour${routine.streak > 1 ? "s" : ""}<br>d'affilée</div></div>` : ""}
         </a>
-        <div class="countdown" id="cd"></div>
-        ${rsvpButtons(next.id, myStatus(next.id))}
-      </div>` : `
-      <div class="card empty"><b>Rien de prévu</b><br><button class="btn primary" data-new>${icon("plus")} Créer un événement</button></div>`}
 
-      ${later.length ? `<div class="card"><div class="card-title"><h2>Ensuite</h2><a class="tiny muted" href="#/planning">Tout voir</a></div>
-        ${later.map((e) => evRow(e, rsOf(e.id), true)).join("")}</div>` : ""}
+        ${later.length ? `<div class="card"><div class="card-title"><h2>Ensuite</h2><a class="tiny muted" href="#/planning">Tout voir</a></div>
+          ${later.map((e) => evRow(e, rsOf(e.id), true, abs)).join("")}</div>` : ""}
 
-      <a class="card routine-mini" href="#/progres/routine">
-        <div class="row between"><h2 style="margin:0">Routine</h2><span class="small muted mono">${routine.items.length ? `${routine.todayDone}/${routine.items.length}` : "À créer"}${routine.streak ? ` · ${icon("flame", "xs")} ${routine.streak} j` : ""}</span></div>
-        ${routine.items.length ? `<div class="progress" style="margin-top:12px"><div style="width:${pct}%"></div></div>` : ""}
-      </a>
+        <div class="card desk-only"><div class="card-title"><h2>Forme</h2>${scored.length ? `<span class="tiny muted">${Math.round((wins / scored.length) * 100)}% sur ${scored.length}</span>` : ""}</div>
+          ${form.length ? `<div class="form-pills">${form.map((e) => `<a href="#/event/${e.id}" class="fpill ${e.score_us > e.score_them ? "w" : "l"}" title="${esc(eventName(e))} ${e.score_us}–${e.score_them}">${e.score_us > e.score_them ? "V" : "D"}</a>`).join("")}</div>
+            <div class="tiny muted" style="margin-top:12px">${form.slice(0, 3).map((e) => `${esc(e.opponent || TYPES[e.type])} ${e.score_us}–${e.score_them}`).join(" · ")}</div>`
+          : '<div class="muted small">Entre les scores dans le bilan des matchs.</div>'}
+        </div>
+
+        <div class="card desk-only"><div class="card-title"><h2>Présence</h2><span class="tiny muted">30 jours</span></div>
+          ${recent30.length ? presence.map(({ m, pct: p }) => `<div class="bar-row"><span class="grow ellipsis">${esc(m.display_name)}</span>
+            <div class="bar"><div style="width:${p ?? 0}%"></div></div><span class="mono tiny muted" style="width:36px;text-align:right">${p ?? "—"}%</span></div>`).join("")
+          : '<div class="muted small">Pas encore d\'historique.</div>'}
+        </div>
+
+        <div class="card desk-only span3"><div class="card-title"><h2>Cette semaine</h2><a class="tiny muted" href="#/planning" data-week>Planning</a></div>
+          ${weekHTML((upcoming || []).filter((e) => new Date(e.starts_at) >= ws && new Date(e.starts_at) < +ws + 7 * 864e5), rsvps, ws, abs)}
+        </div>
+      </div>
     </div>`;
 
   bindRsvp(el, () => setTimeout(route, 300));
+  bindCheckin(el, () => setTimeout(route, 300));
+  bindCopy(el);
+  $("[data-week]", el)?.addEventListener("click", () => { S.planTab = "semaine"; S.weekOffset = 0; });
   $$("[data-new]", el).forEach((b) => b.addEventListener("click", (e) => { e.preventDefault(); openEventForm(); }));
   bindPushNotice(el);
   if (next) {
@@ -404,64 +590,98 @@ async function pageHome(el) {
     S.timers.push(setInterval(tick, 1000));
   }
 }
+function relTime(d) {
+  const m = Math.round((Date.now() - new Date(d)) / 60e3);
+  if (m < 1) return "à l'instant";
+  if (m < 60) return `il y a ${m} min`;
+  const h = Math.round(m / 60);
+  if (h < 48) return `il y a ${h} h`;
+  return `le ${fmtShort(d)}`;
+}
 
 // ============================================================
-//  PLANNING
+//  PLANNING (liste ou semaine)
 // ============================================================
 async function pagePlanning(el) {
   const now = Date.now();
-  let q = sb.from("ph_events").select("*");
-  q = S.planTab === "avenir"
-    ? q.gte("starts_at", new Date(now - 6 * 3600e3).toISOString()).order("starts_at").limit(150)
-    : q.lt("starts_at", new Date(now).toISOString()).order("starts_at", { ascending: false }).limit(60);
-  let events = ok(await q) || [];
-  if (S.planTab === "avenir") events = events.filter((e) => eventEnd(e) > now);
-  else events = events.filter((e) => eventEnd(e) <= now);
-  const rsvps = await fetchRsvps(events.map((e) => e.id));
+  const tab = S.planTab || "avenir";
+  S.weekOffset ??= 0;
+  let events = [], ws = null;
+  if (tab === "semaine") {
+    ws = weekStart(S.weekOffset);
+    events = ok(await sb.from("ph_events").select("*").gte("starts_at", ws.toISOString()).lt("starts_at", new Date(+ws + 7 * 864e5).toISOString()).order("starts_at")) || [];
+  } else if (tab === "avenir") {
+    events = (ok(await sb.from("ph_events").select("*").gte("starts_at", new Date(now - 6 * 3600e3).toISOString()).order("starts_at").limit(150)) || []).filter((e) => eventEnd(e) > now);
+  } else {
+    events = (ok(await sb.from("ph_events").select("*").lt("starts_at", new Date(now).toISOString()).order("starts_at", { ascending: false }).limit(60)) || []).filter((e) => eventEnd(e) <= now);
+  }
+  const [rsvps, abs] = await Promise.all([fetchRsvps(events.map((e) => e.id)), fetchAbsences()]);
   const groups = new Map();
   events.forEach((e) => { const k = dayKey(e.starts_at); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(e); });
+  const wsEnd = ws ? new Date(+ws + 6 * 864e5) : null;
 
   el.innerHTML = `
     <div class="page-head"><h1>Planning</h1>
       <button class="btn primary desk-only" id="new">${icon("plus")} Nouveau</button></div>
-    <div class="seg" style="margin-bottom:18px"><button data-tab="avenir" class="${S.planTab === "avenir" ? "on" : ""}">À venir</button><button data-tab="passes" class="${S.planTab === "passes" ? "on" : ""}">Passés</button></div>
-    ${events.length ? [...groups].map(([k, evs]) => `
+    <div class="seg" style="margin-bottom:18px">
+      <button data-tab="avenir" class="${tab === "avenir" ? "on" : ""}">À venir</button>
+      <button data-tab="semaine" class="${tab === "semaine" ? "on" : ""}">Semaine</button>
+      <button data-tab="passes" class="${tab === "passes" ? "on" : ""}">Passés</button></div>
+    ${tab === "semaine" ? `
+      <div class="row between" style="margin-bottom:12px">
+        <button class="btn icon ghost" data-wk="-1" aria-label="Semaine précédente">${icon("back")}</button>
+        <div class="center"><b>${fmtShort(ws)} – ${fmtShort(wsEnd)}</b>${S.weekOffset ? `<div><button class="btn ghost sm" data-wk="0">Cette semaine</button></div>` : ""}</div>
+        <button class="btn icon ghost" data-wk="1" aria-label="Semaine suivante"><span style="transform:rotate(180deg);display:grid">${icon("back")}</span></button>
+      </div>
+      <div class="card">${weekHTML(events, rsvps, ws, abs)}</div>`
+    : events.length ? [...groups].map(([k, evs]) => `
       <div class="day-group"><div class="day-label ${k === todayKey() ? "today" : ""}">${relDay(evs[0].starts_at)}</div>
-        ${evs.map((e) => evRow(e, rsvps.filter((r) => r.event_id === e.id), S.planTab === "avenir")).join("")}</div>`).join("")
-    : `<div class="card empty"><b>${S.planTab === "avenir" ? "Rien de prévu" : "Rien pour l'instant"}</b></div>`}
+        ${evs.map((e) => evRow(e, rsvps.filter((r) => r.event_id === e.id), tab === "avenir", abs)).join("")}</div>`).join("")
+    : `<div class="card empty"><b>${tab === "avenir" ? "Rien de prévu" : "Rien pour l'instant"}</b></div>`}
     <button class="fab" id="fab" aria-label="Nouvel événement">${icon("plus")}</button>`;
   $$("[data-tab]", el).forEach((b) => b.onclick = () => { S.planTab = b.dataset.tab; route(); });
+  $$("[data-wk]", el).forEach((b) => b.onclick = () => { const v = +b.dataset.wk; S.weekOffset = v === 0 ? 0 : S.weekOffset + v; route(); });
   bindRsvp(el, () => setTimeout(route, 300));
   $("#new", el).onclick = () => openEventForm();
   $("#fab", el).onclick = () => openEventForm();
 }
 
 // ---------- Détail d'un événement ----------
-async function pageEvent(el, id) {
+async function pageEvent(el, id, doAct) {
+  // Action venant d'un bouton de notification (Présent, Absent, Prêt, En retard)
+  if (doAct) {
+    history.replaceState(null, "", `#/event/${id}`);
+    S.lastHash = `#/event/${id}`;
+    try {
+      if (["present", "peut_etre", "absent"].includes(doAct)) { await setRsvp(id, doAct); toast(`Réponse : ${RSVP[doAct]}`); }
+      if (doAct === "pret" || doAct === "retard") { await setCheckin(id, doAct); toast(doAct === "pret" ? "Prêt ✓" : "Retard noté (10 min)"); }
+    } catch (err) { toast(friendlyError(err), true); }
+  }
   const e = ok(await sb.from("ph_events").select("*").eq("id", id).maybeSingle());
-  if (!e) { el.innerHTML = `<a class="btn ghost sm" href="#/planning">${icon("back")} Planning</a><div class="card empty" style="margin-top:12px"><b>Événement introuvable</b>Il a peut-être été supprimé.</div>`; return; }
+  if (!e) { el.innerHTML = `<a class="btn ghost sm" href="#/planning">${icon("back")} Planning</a><div class="card empty" style="margin-top:12px"><b>Événement introuvable</b></div>`; return; }
   const started = new Date(e.starts_at) <= Date.now();
-  const [rsvps, feedback, myFb] = await Promise.all([
+  const [rsvps, abs, feedback, myFb] = await Promise.all([
     fetchRsvps([id]),
+    fetchAbsences(),
     started ? sb.from("ph_feedback").select("id,event_id,target_id,kind,content,created_at").eq("event_id", id).order("created_at", { ascending: false }).then(ok) : [],
     started ? sb.rpc("ph_my_feedback_ids").then(ok) : [],
   ]);
-  const st = (mid) => rsvps.find((r) => r.member_id === mid);
+  const st = (mid) => effStatus(rsvps, abs, mid, e);
   const mine = st(S.me.id);
   const tit = titulaires();
-  const titOk = tit.filter((m) => st(m.id)?.status === "present").length;
-  const titMaybe = tit.filter((m) => st(m.id)?.status === "peut_etre").length;
+  const titOk = tit.filter((m) => st(m.id).status === "present").length;
   const missing = Math.max(0, Math.min(5, tit.length || 5) - titOk);
-  const subs = S.members.filter((m) => m.status === "remplacant");
-  const creator = member(e.created_by);
   const myFbIds = new Set((myFb || []).map((x) => (typeof x === "string" ? x : Object.values(x)[0])));
   const competitive = COMPETITIVE_TYPES.includes(e.type);
+  const checkin = inCheckinWindow(e) && mine.status !== "absent";
 
   const memberLine = (m) => {
-    const r = st(m.id);
+    const s = st(m.id), r = s.r;
+    const label = s.away ? `Absent · ${esc(s.away.reason || "absence")}` : s.status ? RSVP[s.status] : "—";
+    const ck = !s.away && r?.checkin === "pret" ? '<span class="badge ok">Prêt</span>' : !s.away && r?.checkin === "retard" ? `<span class="badge warn">+${r.late_minutes || "?"} min</span>` : "";
     return `<div class="mrow">${avatar(m, "sm")}<div class="grow"><span class="name">${esc(m.display_name)}</span>${m.id === S.me.id ? ' <span class="tiny muted">(toi)</span>' : ""}
-      ${r?.comment ? `<div class="tiny muted">« ${esc(r.comment)} »</div>` : ""}</div>
-      <span class="row tiny ${r ? "muted" : "dim"}" style="gap:6px">${r ? RSVP[r.status] : "—"} <i class="dot ${r?.status || "none"}"></i></span></div>`;
+      ${r?.comment && !s.away ? `<div class="tiny muted">« ${esc(r.comment)} »</div>` : ""}</div>
+      ${ck}<span class="row tiny ${s.status ? "muted" : "dim"}" style="gap:6px">${label} <i class="dot ${s.status || "none"}"></i></span></div>`;
   };
 
   el.innerHTML = `
@@ -480,17 +700,25 @@ async function pageEvent(el, id) {
           <h1 class="hero-title">${esc(eventName(e))}</h1>
           <div class="muted">${cap(fmtDate(e.starts_at))} · ${fmtTime(e.starts_at)}${e.ends_at ? `–${fmtTime(e.ends_at)}` : ""}</div>
           ${e.notes ? `<div style="white-space:pre-wrap;line-height:1.5;margin-top:14px" class="small">${esc(e.notes)}</div>` : ""}
-          ${!started && !e.cancelled ? `<div style="margin-top:18px">${rsvpButtons(e.id, mine?.status)}</div>
-            <input class="input" id="comment" placeholder="Un mot ?" value="${esc(mine?.comment || "")}" style="margin-top:10px" maxlength="120">` : ""}
+          <div style="margin-top:14px">${lobbyHTML(e)}</div>
+          ${mine.away ? `<div class="notice" style="margin-top:12px">${icon("info")}<div><b>Tu es absent</b><p>${absLabel(mine.away)}</p></div></div>`
+            : checkin ? `<div class="tiny muted" style="margin:16px 0 8px">Jour J</div>${checkinHTML(e, mine.r)}`
+            : !started && !e.cancelled ? `<div style="margin-top:16px">${rsvpButtons(e.id, mine.status)}</div>
+              <input class="input" id="comment" placeholder="Un mot ?" value="${esc(mine.r?.comment || "")}" style="margin-top:10px" maxlength="120">` : ""}
         </div>
 
-        ${started && competitive ? `<div class="card"><h2>Résultat</h2>
-          <div class="form-grid">
-            <label class="field">PRIZM<input class="input mono" id="su" type="number" min="0" max="99" inputmode="numeric" value="${e.score_us ?? ""}"></label>
-            <label class="field">Adversaire<input class="input mono" id="st" type="number" min="0" max="99" inputmode="numeric" value="${e.score_them ?? ""}"></label>
-            <label class="field full">Map<select class="input" id="smap"><option value="">—</option>${MAPS.map((m) => `<option ${m === e.map ? "selected" : ""}>${m}</option>`).join("")}</select></label>
+        ${started && competitive ? `<div class="card"><h2>Bilan</h2>
+          <div class="score-row">
+            <label class="field">PRIZM<input class="input mono center" id="su" type="number" min="0" max="99" inputmode="numeric" value="${e.score_us ?? ""}"></label>
+            <span class="score-sep">–</span>
+            <label class="field">${esc(e.opponent || "Adversaire")}<input class="input mono center" id="st" type="number" min="0" max="99" inputmode="numeric" value="${e.score_them ?? ""}"></label>
+            <label class="field grow">Map<select class="input" id="smap"><option value="">—</option>${MAPS.map((m) => `<option ${m === e.map ? "selected" : ""}>${m}</option>`).join("")}</select></label>
           </div>
-          <button class="btn block" id="saveScore" style="margin-top:12px">Enregistrer le score</button></div>` : ""}
+          <div class="stack" style="margin-top:12px">
+            <label class="field">Ce qui a marché<input class="input" id="dg" maxlength="160" value="${esc(e.debrief_good || "")}" placeholder="Ex : retakes B propres"></label>
+            <label class="field">À bosser<input class="input" id="db" maxlength="160" value="${esc(e.debrief_bad || "")}" placeholder="Ex : rotations trop lentes"></label>
+            <button class="btn block" id="saveDebrief">Enregistrer le bilan</button>
+          </div></div>` : ""}
 
         ${started ? `<div class="card"><div class="card-title"><h2>Retours anonymes</h2><button class="btn sm" id="fb">${icon("plus")} Retour</button></div>
           ${feedback.length ? feedback.map((f) => fbHTML(f, myFbIds.has(f.id), true)).join("") : '<div class="muted small">Aucun retour.</div>'}</div>` : ""}
@@ -507,8 +735,10 @@ async function pageEvent(el, id) {
     </div>`;
 
   bindRsvp(el, () => setTimeout(route, 250));
+  bindCheckin(el, () => setTimeout(route, 250));
+  bindCopy(el);
   $("#comment", el)?.addEventListener("change", (ev) => act(async () => {
-    await setRsvp(e.id, $(".rsvp button.on", el)?.dataset.s || mine?.status || "present", ev.target.value.trim());
+    await setRsvp(e.id, $(".rsvp button.on", el)?.dataset.s || mine.status || "present", ev.target.value.trim());
   }, "Commentaire enregistré"));
   $("#edit", el).onclick = () => openEventForm(e);
   $("#cancel", el).onclick = () => act(async () => { ok(await sb.from("ph_events").update({ cancelled: !e.cancelled }).eq("id", e.id)); route(); }, e.cancelled ? "Événement rétabli" : "Événement annulé");
@@ -517,10 +747,13 @@ async function pageEvent(el, id) {
     toast("Événement supprimé");
     location.hash = "#/planning";
   });
-  $("#saveScore", el)?.addEventListener("click", () => act(async () => {
+  $("#saveDebrief", el)?.addEventListener("click", () => act(async () => {
     const v = (x) => (x === "" ? null : Math.max(0, parseInt(x, 10)));
-    ok(await sb.from("ph_events").update({ score_us: v($("#su", el).value), score_them: v($("#st", el).value), map: $("#smap", el).value || null }).eq("id", e.id));
-  }, "Score enregistré"));
+    ok(await sb.from("ph_events").update({
+      score_us: v($("#su", el).value), score_them: v($("#st", el).value), map: $("#smap", el).value || null,
+      debrief_good: $("#dg", el).value.trim() || null, debrief_bad: $("#db", el).value.trim() || null,
+    }).eq("id", e.id));
+  }, "Bilan enregistré"));
   $("#fb", el)?.addEventListener("click", () => openFeedbackForm(e.id));
   bindFbDelete(el);
 }
@@ -549,6 +782,7 @@ function openEventForm(e = null, pre = {}) {
         <label class="field">Heure<input class="input" id="time" type="time" value="${time}" step="300" required></label>
         <label class="field">Durée<select class="input" id="dur">${durOpts.sort((a, b) => a - b).map((d) => `<option value="${d}" ${d === dur ? "selected" : ""}>${d >= 60 ? `${Math.floor(d / 60)} h${d % 60 ? pad(d % 60) : ""}` : `${d} min`}</option>`).join("")}</select></label>
         <label class="field">Map<select class="input" id="map"><option value="">—</option>${MAPS.map((m) => `<option ${m === (e?.map || pre.map) ? "selected" : ""}>${m}</option>`).join("")}</select></label>
+        <label class="field full">Lobby <span class="dim" style="font-weight:400">(code ou lien, optionnel)</span><input class="input" id="lobby" maxlength="200" value="${esc(e?.lobby || "")}" autocapitalize="off"></label>
         <label class="field full">Notes<textarea class="input" id="notes" maxlength="1000" placeholder="Lien du lobby, format, strats à tester…">${esc(e?.notes || "")}</textarea></label>
         ${e ? "" : `<label class="field full">Répéter<select class="input" id="rep"><option value="1">Non</option><option value="4">Chaque semaine, 4 fois</option><option value="8">Chaque semaine, 8 fois</option><option value="12">Chaque semaine, 12 fois</option></select></label>`}
       </div>
@@ -571,7 +805,7 @@ function openEventForm(e = null, pre = {}) {
       const opp = COMPETITIVE_TYPES.includes(t) ? $("#opp", m).value.trim() : "";
       const title = $("#title", m).value.trim() || (opp ? `${TYPES[t]} vs ${opp}` : TYPES[t]);
       const minutes = parseInt($("#dur", m).value, 10);
-      const base = { type: t, title, opponent: opp || null, map: $("#map", m).value || null, notes: $("#notes", m).value.trim() || null };
+      const base = { type: t, title, opponent: opp || null, map: $("#map", m).value || null, lobby: $("#lobby", m).value.trim() || null, notes: $("#notes", m).value.trim() || null };
       if (e) {
         ok(await sb.from("ph_events").update({ ...base, starts_at: s.toISOString(), ends_at: new Date(+s + minutes * 60e3).toISOString() }).eq("id", e.id));
         close(); toast("Événement modifié"); route();
@@ -594,7 +828,9 @@ function openEventForm(e = null, pre = {}) {
 //  DISPOS
 // ============================================================
 async function pageDispos(el) {
-  const rows = ok(await sb.from("ph_availability").select("*")) || [];
+  const [rows, absAll] = await Promise.all([sb.from("ph_availability").select("*").then(ok), fetchAbsences()]);
+  const absUpcoming = (absAll || []).filter((a) => a.end_date >= todayKey());
+  const myAbs = absUpcoming.filter((a) => a.member_id === S.me.id);
   const byMember = new Map();
   rows.forEach((r) => {
     if (!byMember.has(r.member_id)) byMember.set(r.member_id, Array.from({ length: 7 }, () => new Set()));
@@ -638,16 +874,47 @@ async function pageDispos(el) {
       <div class="card narrow">
         <div class="card-title"><h2>Quand es-tu dispo d'habitude ?</h2></div>
         <div class="day-list">${myRows}</div>
+      </div>
+      <div class="card narrow" style="margin-top:14px">
+        <div class="card-title"><h2>Absences</h2><button class="btn sm" id="addAbs">${icon("plus")} Ajouter</button></div>
+        ${myAbs.length ? myAbs.map((a) => `<div class="mrow"><span class="grow">${absLabel(a)}</span><button class="btn icon ghost sm" data-delabs="${a.id}" aria-label="Supprimer">${icon("trash")}</button></div>`).join("")
+          : '<div class="muted small">Vacances, exams… ajoute-les ici : tu seras noté absent automatiquement.</div>'}
       </div>` : `
       <div class="card narrow">
         <div class="card-title"><h2>Quand les ${n || ""} titulaires sont dispo</h2></div>
         <div class="day-list">${teamRows}</div>
         ${noFill.length ? `<div class="tiny dim" style="margin-top:12px">Pas encore rempli : ${noFill.map((m) => esc(m.display_name)).join(", ")}</div>` : ""}
-      </div>`}`;
+      </div>
+      ${absUpcoming.length ? `<div class="card narrow" style="margin-top:14px"><h2>Absences à venir</h2>
+        ${absUpcoming.map((a) => `<div class="mrow">${avatar(member(a.member_id), "sm")}<span class="name" style="width:110px">${esc(member(a.member_id)?.display_name || "?")}</span><span class="grow small muted">${absLabel(a)}</span></div>`).join("")}</div>` : ""}`}`;
 
   $$("[data-v]", el).forEach((b) => b.onclick = () => { S.dispoView = b.dataset.v; route(); });
   $$("[data-day]", el).forEach((b) => b.onclick = () => openDayEditor(+b.dataset.day, mine));
+  $("#addAbs", el)?.addEventListener("click", openAbsenceForm);
+  $$("[data-delabs]", el).forEach((b) => b.onclick = () => act(async () => { ok(await sb.from("ph_absences").delete().eq("id", b.dataset.delabs)); route(); }, "Absence supprimée"));
   $$("[data-tday]", el).forEach((b) => b.onclick = () => openTeamDay(+b.dataset.tday, freeAt, n));
+}
+
+function openAbsenceForm() {
+  const t = todayKey();
+  openModal("Absence", `<div class="stack">
+    <div class="form-grid">
+      <label class="field">Du<input class="input" type="date" id="a1" value="${t}" min="${t}"></label>
+      <label class="field">Au<input class="input" type="date" id="a2" value="${t}" min="${t}"></label>
+    </div>
+    <div class="chips" style="flex-wrap:wrap">${ABS_REASONS.map((r, i) => `<button class="chip ${i === 0 ? "on" : ""}" data-r="${r}">${r}</button>`).join("")}</div>
+    <button class="btn primary block" id="saveAbs">Enregistrer</button></div>`, (m, close) => {
+    let reason = ABS_REASONS[0];
+    $$("[data-r]", m).forEach((b) => b.onclick = () => { reason = b.dataset.r; $$("[data-r]", m).forEach((x) => x.classList.toggle("on", x === b)); });
+    $("#a1", m).onchange = () => { if ($("#a2", m).value < $("#a1", m).value) $("#a2", m).value = $("#a1", m).value; };
+    $("#saveAbs", m).onclick = () => act(async () => {
+      const a = $("#a1", m).value, b = $("#a2", m).value;
+      if (!a || !b) throw new Error("Choisis les dates");
+      if (b < a) throw new Error("La date de fin est avant le début");
+      ok(await sb.from("ph_absences").insert({ member_id: S.me.id, start_date: a, end_date: b, reason }));
+      close(); route();
+    }, "Absence ajoutée");
+  });
 }
 
 // Regroupe des heures (dans l'ordre de HOURS) en plages continues
@@ -775,10 +1042,16 @@ function sparkline(values) {
     <polyline points="${pts}" fill="none" stroke="url(#sg)" stroke-width="2.5" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`;
 }
 async function renderStats(el) {
-  const [all, secrets] = await Promise.all([
+  const [all, secrets, teamGames] = await Promise.all([
     sb.from("ph_stats").select("*").order("played_at", { ascending: false }).limit(1500).then(ok),
     sb.rpc("ph_secret_status").then(ok).catch(() => []),
+    sb.from("ph_events").select("map,score_us,score_them,type").not("score_us", "is", null).not("map", "is", null).then(ok).catch(() => []),
   ]);
+  const mapPool = Object.values((teamGames || []).filter((g) => g.score_them != null).reduce((acc, g) => {
+    acc[g.map] ??= { map: g.map, n: 0, w: 0 };
+    acc[g.map].n++; if (g.score_us > g.score_them) acc[g.map].w++;
+    return acc;
+  }, {})).sort((a, b) => b.n - a.n);
   const keySet = (secrets || []).find((s) => s.name === "henrik_api_key")?.is_set;
   const pool = (all || []).filter((s) => isRoundMode(s) && (S.statsMode === "tous" || isCompet(s)));
   if (!S.statsMember || !member(S.statsMember)) S.statsMember = S.me.id;
@@ -812,6 +1085,9 @@ async function renderStats(el) {
         <tbody>${mine.slice(0, 10).map((s) => `<tr><td>${new Date(s.played_at).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" })}</td><td>${esc(s.map || "—")}</td><td>${esc(s.agent || "—")}</td>
           <td>${s.kills}/${s.deaths}/${s.assists}</td><td>${s.acs ?? "—"}</td><td>${s.hs_pct ?? "—"}</td>
           <td class="${s.won ? "w" : s.won === false ? "l" : ""}">${s.rounds_won ?? "?"}–${s.rounds_lost ?? "?"}</td></tr>`).join("")}</tbody></table></div></div>`}
+    ${mapPool.length ? `<div class="card"><div class="card-title"><h2>Maps de l'équipe</h2><span class="tiny muted">praccs · matchs · tournois</span></div>
+      ${mapPool.map((p) => `<div class="bar-row"><span style="width:84px">${esc(p.map)}</span><div class="bar"><div style="width:${Math.round((p.w / p.n) * 100)}%"></div></div>
+        <span class="mono tiny muted" style="width:76px;text-align:right">${p.w}V ${p.n - p.w}D · ${Math.round((p.w / p.n) * 100)}%</span></div>`).join("")}</div>` : ""}
     <div class="card"><h2>Équipe</h2><div class="table-wrap"><table class="t">
       <thead><tr><th>Joueur</th><th>Parties</th><th>ACS</th><th>K/D</th><th>HS%</th><th>WR</th></tr></thead>
       <tbody>${team.map(({ m, s }) => `<tr><td><span class="row" style="gap:8px">${avatar(m, "sm")}${esc(m.display_name)}</span></td>${s ? `<td>${s.n}</td><td><b>${s.acs}</b></td><td>${s.kd}</td><td>${s.hs}</td><td>${s.wr}%</td>` : `<td colspan="5" class="dim">${m.riot_name ? "pas de données" : "Riot ID manquant"}</td>`}</tr>`).join("")}</tbody></table></div></div>
@@ -983,25 +1259,41 @@ async function renderRetours(el) {
 // ============================================================
 async function pageEquipe(el) {
   await loadMembers();
-  const [team, secrets] = await Promise.all([
+  const [team, secrets, notif, remStatus, log] = await Promise.all([
     sb.from("ph_team").select("*").maybeSingle().then(ok),
     sb.rpc("ph_secret_status").then(ok).catch(() => []),
+    sb.rpc("ph_notif_status").then(ok).catch(() => []),
+    S.me.is_admin ? sb.from("ph_status").select("*").then(ok).catch(() => []) : [],
+    S.me.is_admin ? sb.from("ph_notif_log").select("*").order("created_at", { ascending: false }).limit(12).then(ok).catch(() => []) : [],
   ]);
   const sec = Object.fromEntries((secrets || []).map((s) => [s.name, s.is_set]));
+  const ns = new Map((notif || []).map((n) => [n.member_id, n]));
+  const stat = Object.fromEntries((remStatus || []).map((s) => [s.key, s]));
   const me = S.me;
   const riot = me.riot_name ? `${me.riot_name}#${me.riot_tag || ""}` : "";
+  const calHttps = `${SUPABASE_URL}/functions/v1/calendar?t=${me.cal_token}`;
+  const calWebcal = calHttps.replace(/^https:/, "webcal:");
+  const rem = stat.reminders;
+  const remOk = rem && Date.now() - new Date(rem.updated_at) < 20 * 60e3 && rem.value?.ok !== false;
+  const covered = S.members.filter((m) => ns.get(m.id)?.devices > 0).length;
 
   el.innerHTML = `
     <div class="page-head"><h1>Équipe</h1></div>
     <div class="grid two">
       <div class="stack">
-        <div class="card"><h2>Roster</h2>
+        <div class="card"><div class="card-title"><h2>Roster</h2><span class="tiny muted">${icon("bell", "xs")} ${covered}/${S.members.length} reçoivent les rappels</span></div>
           ${["titulaire", "remplacant", "staff"].map((s) => {
             const ms = S.members.filter((m) => m.status === s);
-            return ms.length ? `<div class="section-label">${STATUS[s]}s · ${ms.length}</div>${ms.map((m) => `<div class="mrow">${avatar(m)}
+            return ms.length ? `<div class="section-label">${STATUS[s]}s · ${ms.length}</div>${ms.map((m) => {
+              const n = ns.get(m.id);
+              const bell = n?.devices ? `<span class="notif-ok" title="${n.devices} appareil(s)${n.last_ok ? ` · dernier rappel reçu ${relTime(n.last_ok)}` : ""}">${icon("bell")}</span>`
+                : `<span class="notif-off" title="Rappels pas activés">${icon("bellOff")}</span>`;
+              return `<div class="mrow">${avatar(m)}
               <div class="grow"><div class="name">${esc(m.display_name)} ${m.is_admin ? '<span class="badge prism" style="margin-left:4px">Admin</span>' : ""}</div>
               <div class="tiny muted">${[m.ingame_role, m.riot_name ? `${m.riot_name}#${m.riot_tag}` : null].filter(Boolean).map(esc).join(" · ") || "—"}</div></div>
-              ${me.is_admin && m.id !== me.id ? `<button class="btn sm ghost" data-manage="${m.id}">Gérer</button>` : ""}</div>`).join("")}` : "";
+              ${bell}
+              ${me.is_admin && m.id !== me.id ? `<button class="btn sm ghost" data-manage="${m.id}">Gérer</button>` : ""}</div>`;
+            }).join("")}` : "";
           }).join("")}
         </div>
         <div class="card"><h2>Inviter</h2>
@@ -1009,18 +1301,33 @@ async function pageEquipe(el) {
             <button class="btn sm" id="copy">${icon("copy")} Copier l'invitation</button>
             ${me.is_admin ? `<button class="btn sm ghost" id="newcode">Nouveau code</button>` : ""}</div>
         </div>
-        ${me.is_admin ? `<div class="card"><h2>Réglages admin</h2>
+        ${me.is_admin ? `
+        <div class="card"><div class="card-title"><h2>Rappels automatiques</h2>${rem ? `<span class="badge ${remOk ? "ok" : "bad"}">${remOk ? "Actifs" : "En panne"}</span>` : ""}</div>
+          <div class="small muted">Dernier passage : ${rem ? relTime(rem.updated_at) : "jamais"}${rem?.value?.error ? ` — ${esc(rem.value.error)}` : ""}</div>
+          ${log?.length ? `<div class="log">${log.map((l) => `<div class="log-row"><i class="dot ${l.ok ? "present" : "absent"}"></i>
+            <span class="grow ellipsis">${esc(member(l.member_id)?.display_name || (l.channel === "discord" ? "Discord" : "—"))} · ${esc({ "24h": "veille", relance: "relance", "1h": "1 h avant", test: "test" }[l.kind] || l.kind)}</span>
+            <span class="tiny dim">${relTime(l.created_at)}</span></div>`).join("")}</div>` : '<div class="tiny dim" style="margin-top:8px">Aucun envoi pour l\'instant.</div>'}
+        </div>
+        <div class="card"><h2>Réglages admin</h2>
           <div class="stack">
             <label class="field">Clé API HenrikDev ${sec.henrik_api_key ? '<span class="badge ok">Enregistrée</span>' : '<span class="badge warn">Manquante</span>'}
               <div class="row"><input class="input grow" id="hk" type="password" autocomplete="off" placeholder="${sec.henrik_api_key ? "•••••• (remplacer)" : "HDEV-xxxxxxxx-…"}"><button class="btn" id="hkSave">OK</button></div></label>
-            <p class="tiny muted" style="margin:-4px 0 0">Clé gratuite sur le Discord de <a href="https://docs.henrikdev.xyz" target="_blank" rel="noopener" style="text-decoration:underline">HenrikDev</a>.</p>
-            <label class="field">Webhook Discord (rappels de secours) ${sec.discord_webhook ? '<span class="badge ok">Enregistré</span>' : '<span class="badge">Optionnel</span>'}
+            <label class="field">Webhook Discord ${sec.discord_webhook ? '<span class="badge ok">Enregistré</span>' : '<span class="badge">Optionnel</span>'}
               <div class="row"><input class="input grow" id="wh" type="password" autocomplete="off" placeholder="https://discord.com/api/webhooks/…"><button class="btn" id="whSave">OK</button></div></label>
             <p class="tiny muted" style="margin:-4px 0 0">Salon Discord → Intégrations → Webhooks → Copier l'URL.</p>
           </div></div>` : ""}
       </div>
 
       <div class="stack">
+        <div class="card" id="pushCard"><h2>Rappels sur cet appareil</h2><div id="pushBody" class="muted small">…</div></div>
+        <div class="card"><h2>Calendrier</h2>
+          <p class="small muted" style="margin:0 0 12px">Les événements PRIZM dans l'agenda de ton téléphone, avec ses alarmes.</p>
+          <div class="row wrap">
+            <a class="btn sm" href="${esc(calWebcal)}">${icon("cal")} iPhone / Mac</a>
+            <a class="btn sm" href="https://calendar.google.com/calendar/r?cid=${encodeURIComponent(calWebcal)}" target="_blank" rel="noopener">${icon("cal")} Google Agenda</a>
+            <button class="btn sm ghost" data-copy-text="${esc(calHttps)}">${icon("copy")} Copier le lien</button>
+          </div>
+        </div>
         <div class="card"><h2>Mon profil</h2>
           <div class="form-grid">
             <label class="field full">Pseudo<input class="input" id="pn" maxlength="30" value="${esc(me.display_name)}"></label>
@@ -1031,12 +1338,12 @@ async function pageEquipe(el) {
           </div>
           <button class="btn primary block" id="saveP" style="margin-top:14px">Enregistrer</button>
         </div>
-        <div class="card" id="pushCard"><h2>Rappels</h2><div id="pushBody" class="muted small">…</div></div>
         <div class="card" id="installCard"><h2>Installer l'appli</h2><div id="installBody"></div></div>
         <button class="btn ghost" id="logout">${icon("logout")} Se déconnecter</button>
       </div>
     </div>`;
 
+  bindCopy(el);
   $("#saveP", el).onclick = () => act(async () => {
     const rv = $("#riot", el).value.trim();
     let riot_name = null, riot_tag = null;
@@ -1052,11 +1359,11 @@ async function pageEquipe(el) {
     await loadMembers(); renderShell(); route();
   }, "Profil enregistré");
   $("#copy", el).onclick = () => act(async () => {
-    const txt = `Rejoins PRIZM-HUB 👉 ${location.origin}${location.pathname}\nConnecte-toi avec Discord puis entre le code : ${team.join_code}`;
+    const txt = `Rejoins PRIZM-HUB : ${location.origin}${location.pathname}\nConnecte-toi avec Discord puis entre le code ${team.join_code}`;
     if (navigator.share && /Mobi/i.test(navigator.userAgent)) await navigator.share({ text: txt }).catch(() => {});
     else await navigator.clipboard.writeText(txt);
   }, "Invitation copiée");
-  $("#newcode", el)?.addEventListener("click", () => confirmModal("Changer le code ?", "L'ancien code ne marchera plus pour les nouveaux membres. Ceux déjà inscrits ne sont pas affectés.", "Changer", async () => {
+  $("#newcode", el)?.addEventListener("click", () => confirmModal("Changer le code ?", "L'ancien code ne marchera plus pour les nouveaux membres.", "Changer", async () => {
     ok(await sb.rpc("ph_new_join_code")); route();
   }));
   const saveSecret = (name, inputId, label) => act(async () => {
@@ -1071,6 +1378,7 @@ async function pageEquipe(el) {
   $$("[data-manage]", el).forEach((b) => b.onclick = () => openManageMember(member(b.dataset.manage)));
   $("#logout", el).onclick = () => confirmModal("Se déconnecter ?", "Tu ne recevras plus les rappels sur cet appareil.", "Déconnexion", async () => {
     await unsubscribePush(true);
+    clearLocalCache();
     await sb.auth.signOut();
   });
   renderPushCard($("#pushBody", el));
@@ -1160,7 +1468,11 @@ async function renderPushCard(box) {
     "ios-install": `<p style="margin:0;line-height:1.5">${IOS_STEPS}</p>`,
     unsupported: `<p style="margin:0">Ce navigateur ne gère pas les notifications. Essaie Chrome, Edge, Firefox ou Safari récent.</p>`,
   }[st];
-  box.innerHTML = msg;
+  box.innerHTML = msg + `<details class="tips"><summary>Si les rappels n'arrivent pas</summary>
+    <ul><li><b>iPhone</b> : ouvre l'appli depuis l'icône de l'écran d'accueil, et autorise PRIZM dans tes modes Concentration.</li>
+    <li><b>Android</b> : Réglages → Applis → Chrome → Batterie → « Sans restriction ».</li>
+    <li><b>PC</b> : vérifie que le mode Ne pas déranger est coupé.</li>
+    <li>Le plus sûr : ajoute aussi le <b>calendrier</b> (juste en dessous).</li></ul></details>`;
   $("#on", box)?.addEventListener("click", () => act(async () => { await enablePush(); renderPushCard(box); }, "Rappels activés ✅"));
   $("#off", box)?.addEventListener("click", () => act(async () => { await unsubscribePush(); renderPushCard(box); }, "Rappels désactivés sur cet appareil"));
   $("#test", box)?.addEventListener("click", () => act(async () => {
