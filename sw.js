@@ -1,5 +1,5 @@
 // PRIZM-HUB service worker : hors-ligne basique + notifications push
-const CACHE = "prizm-hub-v3";
+const CACHE = "prizm-hub-v4";
 const SHELL = ["./", "index.html", "styles.css", "app.js", "bg.js", "config.js", "manifest.webmanifest",
   "assets/logo.png", "assets/icon-192.png", "assets/icon-512.png", "assets/favicon.png"];
 
@@ -14,8 +14,9 @@ self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== "GET" || url.origin !== location.origin) return;
   // Réseau d'abord (pour avoir toujours la dernière version), cache si hors-ligne
+  // Toujours redemander au serveur la dernière version (évite le cache de 10 min de GitHub Pages)
   e.respondWith(
-    fetch(e.request).then((res) => {
+    fetch(new Request(e.request.url, { cache: "no-cache", credentials: "same-origin" })).then((res) => {
       const copy = res.clone();
       caches.open(CACHE).then((c) => c.put(e.request, copy));
       return res;
