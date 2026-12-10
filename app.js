@@ -1018,6 +1018,9 @@ async function pageProgres(el, sub) {
 // ---------- Stats ----------
 const isCompet = (s) => /compet/i.test(s.mode || "") || /premier/i.test(s.mode || "");
 const isRoundMode = (s) => !/deathmatch|death match|range|escalation|snowball|spike ?rush|hurm|team deathmatch/i.test(s.mode || "");
+const MODE_FR = { competitive: "Compét", unrated: "Non classé", swiftplay: "Swiftplay", premier: "Premier", "spike rush": "Spike Rush" };
+const modeFr = (m) => MODE_FR[(m || "").toLowerCase()] || m || "";
+
 function summarize(list) {
   const n = list.length;
   if (!n) return null;
@@ -1026,82 +1029,176 @@ function summarize(list) {
   const hs = list.filter((s) => s.hs_pct != null);
   const acs = list.filter((s) => s.acs != null);
   return {
-    n, wr: Math.round((wins / n) * 100),
-    kd: sum("deaths") ? (sum("kills") / sum("deaths")).toFixed(2) : sum("kills").toFixed(2),
-    acs: acs.length ? Math.round(acs.reduce((a, s) => a + s.acs, 0) / acs.length) : "—",
-    hs: hs.length ? (hs.reduce((a, s) => a + Number(s.hs_pct), 0) / hs.length).toFixed(1) : "—",
-    kda: `${(sum("kills") / n).toFixed(1)} / ${(sum("deaths") / n).toFixed(1)} / ${(sum("assists") / n).toFixed(1)}`,
+    n, wins, wr: Math.round((wins / n) * 100),
+    kd: sum("deaths") ? +(sum("kills") / sum("deaths")).toFixed(2) : sum("kills"),
+    acs: acs.length ? Math.round(acs.reduce((a, s) => a + s.acs, 0) / acs.length) : 0,
+    hs: hs.length ? +(hs.reduce((a, s) => a + Number(s.hs_pct), 0) / hs.length).toFixed(1) : 0,
+    k: (sum("kills") / n).toFixed(1), d: (sum("deaths") / n).toFixed(1), a: (sum("assists") / n).toFixed(1),
   };
 }
-function sparkline(values) {
-  if (values.length < 2) return "";
-  const W = 300, H = 70, max = Math.max(...values) * 1.08, min = Math.min(...values) * 0.9;
-  const x = (i) => (i / (values.length - 1)) * W, y = (v) => H - ((v - min) / (max - min || 1)) * H;
-  const pts = values.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
-  return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><defs><linearGradient id="sg" x1="0" x2="1"><stop offset="0" stop-color="#6b6b6b"/><stop offset=".6" stop-color="#d9d9d9"/><stop offset="1" stop-color="#ffffff"/></linearGradient></defs>
-    <polyline points="${pts}" fill="none" stroke="url(#sg)" stroke-width="2.5" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`;
+function groupBy(list, key) {
+  const m = {};
+  list.forEach((s) => { const k = s[key]; if (!k) return; (m[k] ||= []).push(s); });
+  return Object.entries(m).map(([k, v]) => ({ key: k, list: v, sm: summarize(v) })).sort((a, b) => b.list.length - a.list.length);
 }
+
+// ---------- Images Valorant (agents, maps) via valorant-api.com ----------
+const VAPI = "https://valorant-api.com/v1";
+async function gameAssets() {
+  if (S.assets) return S.assets;
+  try {
+    const c = JSON.parse(localStorage.getItem("ph_assets") || "null");
+    if (c && Date.now() - c.t < 7 * 864e5) return (S.assets = c.d);
+  } catch (_) {}
+  try {
+    const [a, m] = await Promise.all([
+      fetch(`${VAPI}/agents?isPlayableCharacter=true`).then((r) => r.json()),
+      fetch(`${VAPI}/maps`).then((r) => r.json()),
+    ]);
+    const d = {
+      agents: Object.fromEntries((a.data || []).map((x) => [x.displayName.toLowerCase(), {
+        icon: x.displayIcon, bust: x.bustPortrait || x.fullPortrait, role: x.role?.displayName,
+        color: x.backgroundGradientColors?.[0] ? `#${x.backgroundGradientColors[0].slice(0, 6)}` : null,
+      }])),
+      maps: Object.fromEntries((m.data || []).map((x) => [x.displayName.toLowerCase(), { banner: x.listViewIcon, splash: x.splash }])),
+    };
+    try { localStorage.setItem("ph_assets", JSON.stringify({ t: Date.now(), d })); } catch (_) {}
+    return (S.assets = d);
+  } catch (_) { return { agents: {}, maps: {} }; }
+}
+const agentOf = (A, name) => A.agents[(name || "").toLowerCase()] || {};
+const mapOf = (A, name) => A.maps[(name || "").toLowerCase()] || {};
+const ROLE_FR = { Duelist: "Duelliste", Initiator: "Initiateur", Controller: "Contrôleur", Sentinel: "Sentinelle" };
+function agentIcon(A, name, cls = "") {
+  const a = agentOf(A, name);
+  return a.icon ? `<img class="agent-ic ${cls}" src="${esc(a.icon)}" alt="${esc(name)}" loading="lazy">` : `<span class="agent-ic ${cls} ph">${esc((name || "?").slice(0, 2))}</span>`;
+}
+const mapBg = (A, name) => { const m = mapOf(A, name); return m.banner ? `style="--bg:url('${esc(m.banner)}')"` : ""; };
+
+function acsChart(list) {
+  const pts = list.filter((s) => s.acs != null).slice().reverse();
+  if (pts.length < 2) return '<div class="muted small">Pas assez de parties.</div>';
+  const W = 600, H = 150, P = 8;
+  const max = Math.max(...pts.map((p) => p.acs)) * 1.1, min = Math.min(...pts.map((p) => p.acs)) * 0.85;
+  const x = (i) => P + (i / (pts.length - 1)) * (W - 2 * P), y = (v) => H - P - ((v - min) / (max - min || 1)) * (H - 2 * P);
+  const line = pts.map((p, i) => `${x(i).toFixed(1)},${y(p.acs).toFixed(1)}`).join(" ");
+  const avg = pts.reduce((a, p) => a + p.acs, 0) / pts.length;
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+    <defs><linearGradient id="fillA" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".22"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient></defs>
+    <line x1="0" x2="${W}" y1="${y(avg)}" y2="${y(avg)}" stroke="rgba(255,255,255,.18)" stroke-dasharray="4 6" vector-effect="non-scaling-stroke"/>
+    <polygon points="${x(0)},${H} ${line} ${x(pts.length - 1)},${H}" fill="url(#fillA)"/>
+    <polyline points="${line}" fill="none" stroke="#f4f4f4" stroke-width="2.5" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+  </svg>
+  <div class="chart-dots">${pts.map((p) => `<i class="${p.won ? "w" : p.won === false ? "l" : ""}" title="${p.acs} ACS"></i>`).join("")}</div>
+  <div class="row between tiny muted" style="margin-top:6px"><span>Ancienne</span><span>Moyenne ${Math.round(avg)}</span><span>Récente</span></div>`;
+}
+
 async function renderStats(el) {
-  const [all, secrets, teamGames] = await Promise.all([
+  const [all, secrets, teamGames, A] = await Promise.all([
     sb.from("ph_stats").select("*").order("played_at", { ascending: false }).limit(1500).then(ok),
     sb.rpc("ph_secret_status").then(ok).catch(() => []),
     sb.from("ph_events").select("map,score_us,score_them,type").not("score_us", "is", null).not("map", "is", null).then(ok).catch(() => []),
+    gameAssets(),
   ]);
-  const mapPool = Object.values((teamGames || []).filter((g) => g.score_them != null).reduce((acc, g) => {
-    acc[g.map] ??= { map: g.map, n: 0, w: 0 };
-    acc[g.map].n++; if (g.score_us > g.score_them) acc[g.map].w++;
-    return acc;
-  }, {})).sort((a, b) => b.n - a.n);
   const keySet = (secrets || []).find((s) => s.name === "henrik_api_key")?.is_set;
   const pool = (all || []).filter((s) => isRoundMode(s) && (S.statsMode === "tous" || isCompet(s)));
+  const players = S.members.filter((m) => m.status !== "staff");
   if (!S.statsMember || !member(S.statsMember)) S.statsMember = S.me.id;
   const sel = member(S.statsMember);
   const mine = pool.filter((s) => s.member_id === sel.id).slice(0, 20);
   const sm = summarize(mine);
-  const agents = Object.entries(mine.reduce((a, s) => { if (s.agent) a[s.agent] = (a[s.agent] || 0) + 1; return a; }, {})).sort((a, b) => b[1] - a[1]).slice(0, 4);
-  const team = S.members.filter((m) => m.status !== "staff").map((m) => ({ m, s: summarize(pool.filter((x) => x.member_id === m.id).slice(0, 20)) }))
-    .sort((a, b) => (b.s?.acs === "—" ? 0 : b.s?.acs || 0) - (a.s?.acs === "—" ? 0 : a.s?.acs || 0));
+  const agents = groupBy(mine, "agent");
+  const maps = groupBy(mine, "map");
+  const main = agents[0]?.key;
+  const mainA = agentOf(A, main);
+  const team = players.map((m) => {
+    const list = pool.filter((x) => x.member_id === m.id).slice(0, 20);
+    return { m, s: summarize(list), main: groupBy(list, "agent")[0]?.key };
+  }).filter((t) => t.s).sort((a, b) => b.s.acs - a.s.acs);
+  const maxAcs = Math.max(1, ...team.map((t) => t.s.acs));
+  const teamMaps = Object.values((teamGames || []).filter((g) => g.score_them != null).reduce((acc, g) => {
+    acc[g.map] ??= { map: g.map, n: 0, w: 0 };
+    acc[g.map].n++; if (g.score_us > g.score_them) acc[g.map].w++;
+    return acc;
+  }, {})).sort((a, b) => b.n - a.n);
+
+  const statTile = (label, value, hint) => `<div class="stat"><b>${value}</b><span>${label}</span><small>${hint}</small></div>`;
 
   el.innerHTML = `<div class="stack">
     ${!keySet ? `<div class="notice warn">${icon("info")}<div><b>Stats auto pas encore branchées</b><p>${S.me.is_admin ? "Ajoute la clé HenrikDev dans Équipe." : "Un admin doit ajouter la clé HenrikDev."}</p></div></div>` : ""}
-    <div class="chips">${S.members.filter((m) => m.status !== "staff").map((m) => `<button class="chip ${m.id === sel.id ? "on" : ""}" data-m="${m.id}">${esc(m.display_name)}</button>`).join("")}</div>
-    <div class="row between wrap">
-      <div class="seg"><button data-mode="compet" class="${S.statsMode === "compet" ? "on" : ""}">Compét</button><button data-mode="tous" class="${S.statsMode === "tous" ? "on" : ""}">Toutes parties</button></div>
-      <button class="btn sm" id="sync">${icon("refresh")} Mettre à jour</button>
+    <div class="chips players">${players.map((m) => `<button class="chip ${m.id === sel.id ? "on" : ""}" data-m="${m.id}">${avatar(m, "xs")}${esc(m.display_name)}</button>`).join("")}</div>
+    <div class="row between">
+      <div class="seg"><button data-mode="tous" class="${S.statsMode === "tous" ? "on" : ""}">Toutes parties</button><button data-mode="compet" class="${S.statsMode === "compet" ? "on" : ""}">Compét</button></div>
+      <button class="btn icon" id="sync" title="Mettre à jour">${icon("refresh")}</button>
     </div>
-    ${!sel.riot_name ? `<div class="card empty"><b>Pas de Riot ID</b>${sel.id === S.me.id ? 'Ajoute ton Riot ID dans <a href="#/equipe" style="text-decoration:underline">Équipe → Mon profil</a> pour récupérer tes stats.' : `${esc(sel.display_name)} n'a pas encore renseigné son Riot ID.`}</div>`
-    : !sm ? `<div class="card empty"><b>Aucune partie récupérée</b>Appuie sur « Mettre à jour » après une partie (les 10 dernières sont récupérées).</div>`
+
+    ${!sel.riot_name ? `<div class="card empty"><b>Pas de Riot ID</b>${sel.id === S.me.id ? 'Ajoute ton Riot ID dans <a href="#/equipe" style="text-decoration:underline">Équipe → Mon profil</a>.' : `${esc(sel.display_name)} n'a pas encore mis son Riot ID.`}</div>`
+    : !sm ? `<div class="card empty"><b>Aucune partie</b>Appuie sur ${icon("refresh", "xs")} pour récupérer les 10 dernières.</div>`
     : `
-      <div class="kpis">
-        <div class="kpi"><span>ACS</span><b class="prism-text">${sm.acs}</b></div>
-        <div class="kpi"><span>K/D</span><b>${sm.kd}</b></div>
-        <div class="kpi"><span>HS %</span><b>${sm.hs}</b></div>
-        <div class="kpi"><span>Winrate</span><b>${sm.wr}%</b></div>
+    <div class="card player-hero" ${mainA.color ? `style="--agent:${esc(mainA.color)}"` : ""}>
+      ${mainA.bust ? `<img class="hero-agent" src="${esc(mainA.bust)}" alt="" loading="lazy">` : ""}
+      <div class="ph-info">
+        <div class="tiny muted">${esc(sel.riot_name)}#${esc(sel.riot_tag)}</div>
+        <h2 class="hero-title">${esc(sel.display_name)}</h2>
+        ${main ? `<div class="small muted">Main ${esc(main)}${mainA.role ? ` · ${ROLE_FR[mainA.role] || mainA.role}` : ""}</div>` : ""}
+        <div class="form-strip">${mine.slice(0, 10).map((s) => `<i class="${s.won ? "w" : s.won === false ? "l" : ""}"></i>`).join("")}</div>
       </div>
-      <div class="card"><div class="card-title"><h2>ACS</h2><span class="tiny muted">${mine.length} parties</span></div>${sparkline(mine.filter((s) => s.acs != null).map((s) => s.acs).reverse())}
-          <div class="row wrap" style="margin-top:12px">${agents.map(([a, c]) => `<span class="badge">${esc(a)} ×${c}</span>`).join("")}</div>
-      <div class="card"><h2>Dernières parties</h2><div class="table-wrap"><table class="t">
-        <thead><tr><th>Date</th><th>Map</th><th>Agent</th><th>K/D/A</th><th>ACS</th><th>HS%</th><th>Score</th></tr></thead>
-        <tbody>${mine.slice(0, 10).map((s) => `<tr><td>${new Date(s.played_at).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" })}</td><td>${esc(s.map || "—")}</td><td>${esc(s.agent || "—")}</td>
-          <td>${s.kills}/${s.deaths}/${s.assists}</td><td>${s.acs ?? "—"}</td><td>${s.hs_pct ?? "—"}</td>
-          <td class="${s.won ? "w" : s.won === false ? "l" : ""}">${s.rounds_won ?? "?"}–${s.rounds_lost ?? "?"}</td></tr>`).join("")}</tbody></table></div></div>`}
-    ${mapPool.length ? `<div class="card"><div class="card-title"><h2>Maps de l'équipe</h2><span class="tiny muted">praccs · matchs · tournois</span></div>
-      ${mapPool.map((p) => `<div class="bar-row"><span style="width:84px">${esc(p.map)}</span><div class="bar"><div style="width:${Math.round((p.w / p.n) * 100)}%"></div></div>
-        <span class="mono tiny muted" style="width:76px;text-align:right">${p.w}V ${p.n - p.w}D · ${Math.round((p.w / p.n) * 100)}%</span></div>`).join("")}</div>` : ""}
-    <div class="card"><h2>Équipe</h2><div class="table-wrap"><table class="t">
-      <thead><tr><th>Joueur</th><th>Parties</th><th>ACS</th><th>K/D</th><th>HS%</th><th>WR</th></tr></thead>
-      <tbody>${team.map(({ m, s }) => `<tr><td><span class="row" style="gap:8px">${avatar(m, "sm")}${esc(m.display_name)}</span></td>${s ? `<td>${s.n}</td><td><b>${s.acs}</b></td><td>${s.kd}</td><td>${s.hs}</td><td>${s.wr}%</td>` : `<td colspan="5" class="dim">${m.riot_name ? "pas de données" : "Riot ID manquant"}</td>`}</tr>`).join("")}</tbody></table></div></div>
+      <div class="stat-grid">
+        ${statTile("ACS", sm.acs, "score moyen / round")}
+        ${statTile("K/D", sm.kd, "kills par mort")}
+        ${statTile("HS", `${sm.hs}%`, "tirs à la tête")}
+        ${statTile("Victoires", `${sm.wr}%`, `${sm.wins} sur ${sm.n} parties`)}
+      </div>
+    </div>
+
+    <div class="card"><div class="card-title"><h2>Évolution de l'ACS</h2><span class="tiny muted"><i class="legend-dot w"></i>victoire <i class="legend-dot l"></i>défaite</span></div>${acsChart(mine)}</div>
+
+    <div class="card"><div class="card-title"><h2>Agents</h2><span class="tiny muted">${mine.length} parties</span></div>
+      <div class="agent-grid">${agents.slice(0, 6).map((g) => `<div class="agent-card">
+        ${agentIcon(A, g.key, "lg")}
+        <div class="grow"><b>${esc(g.key)}</b><div class="tiny muted">${g.list.length} partie${g.list.length > 1 ? "s" : ""} · ${g.sm.wr}% V</div></div>
+        <div class="ac-stats"><span><b>${g.sm.acs}</b> ACS</span><span><b>${g.sm.kd}</b> K/D</span></div></div>`).join("")}</div>
+    </div>
+
+    <div class="card"><h2>Maps</h2>
+      <div class="map-grid">${maps.slice(0, 6).map((g) => `<div class="map-card" ${mapBg(A, g.key)}>
+        <div class="mc-name">${esc(g.key)}</div>
+        <div class="mc-rec"><b>${g.sm.wins}V ${g.list.length - g.sm.wins}D</b><span>${g.sm.wr}%</span></div>
+        <div class="mc-bar"><div style="width:${g.sm.wr}%"></div></div></div>`).join("")}</div>
+    </div>
+
+    <div class="card"><h2>Dernières parties</h2>
+      <div class="matches">${mine.slice(0, 10).map((s) => `<div class="match ${s.won ? "w" : s.won === false ? "l" : ""}" ${mapBg(A, s.map)}>
+        ${agentIcon(A, s.agent)}
+        <div class="m-main"><b>${esc(s.map || "—")}</b><span class="tiny muted">${modeFr(s.mode)} · ${new Date(s.played_at).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })}</span></div>
+        <div class="m-score"><b>${s.rounds_won ?? "?"}–${s.rounds_lost ?? "?"}</b><span>${s.won ? "Victoire" : s.won === false ? "Défaite" : ""}</span></div>
+        <div class="m-stats"><span><b>${s.kills}/${s.deaths}/${s.assists}</b>K/D/A</span><span><b>${s.acs ?? "—"}</b>ACS</span><span class="desk-inline"><b>${s.hs_pct ?? "—"}%</b>HS</span></div>
+      </div>`).join("")}</div>
+    </div>`}
+
+    ${team.length ? `<div class="card"><div class="card-title"><h2>Classement de l'équipe</h2><span class="tiny muted">20 dernières parties</span></div>
+      ${team.map((t, i) => `<button class="rank-row ${t.m.id === sel.id ? "on" : ""}" data-m="${t.m.id}">
+        <span class="rank">${i + 1}</span>${t.main ? agentIcon(A, t.main) : avatar(t.m, "sm")}
+        <div class="grow" style="text-align:left"><b>${esc(t.m.display_name)}</b><div class="rank-bar"><div style="width:${Math.round((t.s.acs / maxAcs) * 100)}%"></div></div></div>
+        <div class="rank-stats"><span><b>${t.s.acs}</b>ACS</span><span><b>${t.s.kd}</b>K/D</span><span><b>${t.s.wr}%</b>V</span></div></button>`).join("")}
+    </div>` : ""}
+
+    ${teamMaps.length ? `<div class="card"><div class="card-title"><h2>Maps de l'équipe</h2><span class="tiny muted">praccs · matchs · tournois</span></div>
+      <div class="map-grid">${teamMaps.map((p) => `<div class="map-card" ${mapBg(A, p.map)}>
+        <div class="mc-name">${esc(p.map)}</div>
+        <div class="mc-rec"><b>${p.w}V ${p.n - p.w}D</b><span>${Math.round((p.w / p.n) * 100)}%</span></div>
+        <div class="mc-bar"><div style="width:${Math.round((p.w / p.n) * 100)}%"></div></div></div>`).join("")}</div></div>` : ""}
   </div>`;
 
   $$("[data-m]", el).forEach((b) => b.onclick = () => { S.statsMember = b.dataset.m; route(); });
   $$("[data-mode]", el).forEach((b) => b.onclick = () => { S.statsMode = b.dataset.mode; route(); });
   $("#sync", el).onclick = async (ev) => {
-    const b = ev.currentTarget; b.disabled = true; b.innerHTML = `${icon("refresh")} Récupération…`;
+    const b = ev.currentTarget; b.disabled = true; b.classList.add("spin");
     await act(async () => {
       const { data, error } = await sb.functions.invoke("hub-api", { body: { action: "sync-stats" } });
       if (error) { let msg = error.message; try { msg = (await error.context.json()).error || msg; } catch (_) {} throw new Error(msg); }
       const errs = Object.entries(data.result || {}).filter(([, v]) => typeof v === "string");
-      if (errs.length) toast(`${errs.length} joueur(s) en erreur : ${errs[0][1]}`, true);
+      if (errs.length) toast(`${member(errs[0][0])?.display_name || "Un joueur"} : ${errs[0][1]}`, true);
       else toast("Stats à jour");
     });
     route();
