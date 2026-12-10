@@ -18,7 +18,7 @@ const APP_URL = "https://cetcofficiel-bit.github.io/PRIZM-HUB/";
 
 // Le joueur est retrouvé par son identifiant Riot permanent (puuid), pas par son pseudo :
 // le pseudo affiché dans un match peut être différent du Riot ID saisi.
-function parseV4(match: any, puuid: string) {
+function parseV4(match: any, puuid: string, mode: string) {
   const md = match.metadata ?? {};
   const p = (match.players ?? []).find((x: any) => x.puuid === puuid);
   if (!p || !md.match_id) return null;
@@ -30,7 +30,7 @@ function parseV4(match: any, puuid: string) {
   return {
     match_id: md.match_id,
     played_at: md.started_at ?? new Date().toISOString(),
-    mode: md.queue?.name ?? md.queue?.id ?? null,
+    mode,
     map: md.map?.name ?? null,
     agent: p.agent?.name ?? null,
     kills: st.kills ?? null, deaths: st.deaths ?? null, assists: st.assists ?? null,
@@ -40,7 +40,7 @@ function parseV4(match: any, puuid: string) {
     won: team?.won ?? (won != null && lost != null ? won > lost : null),
   };
 }
-function parseV3(match: any, puuid: string) {
+function parseV3(match: any, puuid: string, mode: string) {
   const md = match.metadata ?? {};
   const p = (match.players?.all_players ?? []).find((x: any) => x.puuid === puuid);
   if (!p || !md.matchid) return null;
@@ -51,7 +51,7 @@ function parseV3(match: any, puuid: string) {
   return {
     match_id: md.matchid,
     played_at: md.game_start ? new Date(md.game_start * 1000).toISOString() : new Date().toISOString(),
-    mode: md.mode ?? null, map: md.map ?? null, agent: p.character ?? null,
+    mode, map: md.map ?? null, agent: p.character ?? null,
     kills: st.kills ?? null, deaths: st.deaths ?? null, assists: st.assists ?? null,
     acs: rounds ? Math.round((st.score ?? 0) / rounds) : null,
     hs_pct: shots ? Math.round((st.headshots / shots) * 1000) / 10 : null,
@@ -69,25 +69,42 @@ async function henrik(key: string, path: string) {
   return res.json();
 }
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// Seules les parties qui comptent : classées (compétitif), Premier, et customs (praccs, tournois)
+const MODES = ["competitive", "premier", "custom"];
+
 async function syncMember(db: any, key: string, m: any) {
-  // 1. Retrouver le compte (puuid + région réelle)
-  const acc = await henrik(key, `/v1/account/${encodeURIComponent(m.riot_name)}/${encodeURIComponent(m.riot_tag)}`);
-  const puuid = acc?.data?.puuid;
-  if (!puuid) throw new Error("Compte Riot introuvable");
-  const region = (acc.data.region || m.region || "eu").toLowerCase();
-  if (puuid !== m.riot_puuid) await db.from("ph_members").update({ riot_puuid: puuid }).eq("id", m.id);
-  // 2. Derniers matchs par puuid (repli sur l'ancienne version de l'API)
-  let rows: any[] = [];
-  try {
-    const j = await henrik(key, `/v4/by-puuid/matches/${region}/pc/${puuid}?size=10`);
-    rows = (j.data ?? []).map((x: any) => parseV4(x, puuid)).filter(Boolean);
-  } catch (_) {
-    const j = await henrik(key, `/v3/by-puuid/matches/${region}/${puuid}?size=10`);
-    rows = (j.data ?? []).map((x: any) => parseV3(x, puuid)).filter(Boolean);
+  // 1. Compte Riot (puuid + région) : seulement si le Riot ID a changé
+  const riotId = `${m.riot_name}#${m.riot_tag}`.toLowerCase();
+  let puuid = m.riot_puuid, region = (m.region || "eu").toLowerCase();
+  if (!puuid || m.riot_resolved !== riotId) {
+    const acc = await henrik(key, `/v1/account/${encodeURIComponent(m.riot_name)}/${encodeURIComponent(m.riot_tag)}`);
+    puuid = acc?.data?.puuid;
+    if (!puuid) throw new Error("Compte Riot introuvable");
+    region = (acc.data.region || region).toLowerCase();
+    await db.from("ph_members").update({ riot_puuid: puuid, riot_resolved: riotId, region }).eq("id", m.id);
+    await sleep(2100);
   }
-  if (rows.length) {
-    const { error } = await db.from("ph_stats").upsert(rows.map((r: any) => ({ ...r, member_id: m.id })));
-    if (error) throw error;
+  // 2. Dernières parties de chaque mode utile
+  let total = 0;
+  for (const mode of MODES) {
+    let rows: any[] = [];
+    try {
+      const j = await henrik(key, `/v4/by-puuid/matches/${region}/pc/${puuid}?mode=${mode}&size=10`);
+      rows = (j.data ?? []).map((x: any) => parseV4(x, puuid, mode)).filter(Boolean);
+    } catch (e) {
+      if (String((e as Error).message).includes("refusée")) throw e;
+      try {
+        const j = await henrik(key, `/v3/by-puuid/matches/${region}/${puuid}?mode=${mode}&size=10`);
+        rows = (j.data ?? []).map((x: any) => parseV3(x, puuid, mode)).filter(Boolean);
+      } catch (_) { /* pas de partie dans ce mode */ }
+    }
+    if (rows.length) {
+      const { error } = await db.from("ph_stats").upsert(rows.map((r: any) => ({ ...r, member_id: m.id })));
+      if (error) throw error;
+      total += rows.length;
+    }
+    await sleep(2100); // limite HenrikDev : 30 requêtes / minute
   }
   // 3. Rang compétitif actuel (v3, repli v2)
   let rank: any = null;
@@ -100,10 +117,11 @@ async function syncMember(db: any, key: string, m: any) {
       const j = await henrik(key, `/v2/by-puuid/mmr/${region}/${puuid}`);
       const c = j.data?.current_data ?? {};
       rank = { rank_tier: c.currenttier ?? null, rank_name: c.currenttierpatched ?? null, rank_rr: c.ranking_in_tier ?? null, rank_elo: c.elo ?? null, rank_peak: j.data?.highest_rank?.patched_tier ?? null };
-    } catch (_) { /* pas de rang (jamais classé) */ }
+    } catch (_) { /* jamais classé */ }
   }
   if (rank) await db.from("ph_members").update({ ...rank, rank_updated_at: new Date().toISOString() }).eq("id", m.id);
-  return rows.length;
+  await sleep(2100);
+  return total;
 }
 
 Deno.serve(async (req) => {
@@ -150,8 +168,9 @@ Deno.serve(async (req) => {
 
   if (action === "sync-stats") {
     if (!S.henrik_api_key) return json({ error: "Clé HenrikDev manquante (onglet Équipe)" }, 400);
-    let q = db.from("ph_members").select("id,riot_name,riot_tag,region,riot_puuid").not("riot_name", "is", null).not("riot_tag", "is", null);
-    if (!isCron && body.only_me) q = q.eq("id", memberId!);
+    let q = db.from("ph_members").select("id,riot_name,riot_tag,region,riot_puuid,riot_resolved").not("riot_name", "is", null).not("riot_tag", "is", null);
+    if (!isCron && body.member) q = q.eq("id", body.member);
+    else if (!isCron && body.only_me) q = q.eq("id", memberId!);
     const { data: members } = await q;
     const result: Record<string, unknown> = {};
     for (const m of members ?? []) {

@@ -12,7 +12,7 @@ const sb = createClient(SUPABASE_URL, SUPABASE_KEY, {
 // ---------- État global ----------
 const S = {
   session: null, me: null, members: [], startedFor: null,
-  planTab: "avenir", dispoView: "moi", statsMember: null, statsMode: "tous", weekOffset: 0,
+  planTab: "avenir", dispoView: "moi", statsMember: null, statsMode: "classe", weekOffset: 0,
   installPrompt: null, timers: [], lastRender: 0,
 };
 
@@ -166,6 +166,10 @@ function animateCounters(root) {
 const counter = (v, dec = 0, suf = "") => `<b data-count="${v}" data-dec="${dec}" data-suf="${suf}">${Number(v).toFixed(dec)}${suf}</b>`;
 
 // Lumière qui suit la souris sur les cartes (PC)
+function initNoZoom() {
+  ["gesturestart", "gesturechange"].forEach((t) => document.addEventListener(t, (e) => e.preventDefault(), { passive: false }));
+  document.addEventListener("touchmove", (e) => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+}
 function initSpotlight() {
   document.addEventListener("pointermove", (e) => {
     if (e.pointerType !== "mouse") return;
@@ -267,6 +271,7 @@ async function boot() {
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
   window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); S.installPrompt = e; });
   window.addEventListener("hashchange", () => { if (S.me) route(); });
+  initNoZoom();
   initSpotlight();
   initSwipeTabs();
   initPullToRefresh();
@@ -1153,9 +1158,10 @@ async function pageProgres(el, sub) {
 }
 
 // ---------- Stats ----------
-const isCompet = (s) => /compet/i.test(s.mode || "") || /premier/i.test(s.mode || "");
-const isRoundMode = (s) => !/deathmatch|death match|range|escalation|snowball|spike ?rush|hurm|team deathmatch/i.test(s.mode || "");
-const MODE_FR = { competitive: "Compét", unrated: "Non classé", swiftplay: "Swiftplay", premier: "Premier", "spike rush": "Spike Rush" };
+// Seules les parties qui comptent : classées + Premier, ou customs (praccs, tournois)
+const isRanked = (s) => /compet|premier/i.test(s.mode || "");
+const isCustom = (s) => /custom/i.test(s.mode || "");
+const MODE_FR = { competitive: "Classé", premier: "Premier", custom: "Custom" };
 const modeFr = (m) => MODE_FR[(m || "").toLowerCase()] || m || "";
 
 function summarize(list) {
@@ -1272,7 +1278,7 @@ async function renderStats(el) {
     gameAssets(),
   ]);
   const keySet = (secrets || []).find((s) => s.name === "henrik_api_key")?.is_set;
-  const pool = (all || []).filter((s) => isRoundMode(s) && (S.statsMode === "tous" || isCompet(s)));
+  const pool = (all || []).filter((s) => (S.statsMode === "custom" ? isCustom(s) : isRanked(s)));
   const players = S.members.filter((m) => m.status !== "staff");
   if (!S.statsMember || !member(S.statsMember)) S.statsMember = S.me.id;
   const sel = member(S.statsMember);
@@ -1301,13 +1307,13 @@ async function renderStats(el) {
     ${!keySet ? `<div class="notice warn">${icon("info")}<div><b>Stats auto pas encore branchées</b><p>${S.me.is_admin ? "Ajoute la clé HenrikDev dans Équipe." : "Un admin doit ajouter la clé HenrikDev."}</p></div></div>` : ""}
     <div class="chips players">${players.map((m) => `<button class="chip ${m.id === sel.id ? "on" : ""}" data-m="${m.id}">${avatar(m, "xs")}${esc(m.display_name)}</button>`).join("")}</div>
     <div class="row between">
-      <div class="seg"><button data-mode="tous" class="${S.statsMode === "tous" ? "on" : ""}">Toutes parties</button><button data-mode="compet" class="${S.statsMode === "compet" ? "on" : ""}">Compét</button></div>
+      <div class="seg"><button data-mode="classe" class="${S.statsMode !== "custom" ? "on" : ""}">Classé + Premier</button><button data-mode="custom" class="${S.statsMode === "custom" ? "on" : ""}">Customs</button></div>
       <button class="btn icon" id="sync" title="Mettre à jour">${icon("refresh")}</button>
     </div>
 
     ${F.agent || F.map ? `<div class="chips">${F.agent ? `<button class="chip on" data-clear="agent">${agentIcon(A, F.agent, "xs")}${esc(F.agent)} ${icon("x", "xs")}</button>` : ""}${F.map ? `<button class="chip on" data-clear="map">${esc(F.map)} ${icon("x", "xs")}</button>` : ""}<span class="tiny muted" style="align-self:center">${mine.length} partie${mine.length > 1 ? "s" : ""}</span></div>` : ""}
     ${!sel.riot_name ? `<div class="card empty"><b>Pas de Riot ID</b>${sel.id === S.me.id ? 'Ajoute ton Riot ID dans <a href="#/equipe" style="text-decoration:underline">Équipe → Mon profil</a>.' : `${esc(sel.display_name)} n'a pas encore mis son Riot ID.`}</div>`
-    : !sm ? `<div class="card empty"><b>Aucune partie</b>Appuie sur ${icon("refresh", "xs")} pour récupérer les 10 dernières.</div>`
+    : !sm ? `<div class="card empty"><b>${S.statsMode === "custom" ? "Aucune partie custom" : "Aucune partie classée ou Premier"}</b>${S.statsMode === "custom" ? "Les praccs et tournois joués en partie personnalisée apparaissent ici." : `Appuie sur ${icon("refresh", "xs")} pour récupérer les dernières.`}</div>`
     : `
     <div class="card player-hero" ${mainA.color ? `style="--agent:${esc(mainA.color)}"` : ""}>
       ${mainA.bust ? `<img class="hero-agent" src="${esc(mainA.bust)}" alt="" loading="lazy">` : ""}
@@ -1376,7 +1382,8 @@ async function renderStats(el) {
   $("#sync", el).onclick = async (ev) => {
     const b = ev.currentTarget; b.disabled = true; b.classList.add("spin");
     await act(async () => {
-      const { data, error } = await sb.functions.invoke("hub-api", { body: { action: "sync-stats" } });
+      toast(`Récupération des parties de ${sel.display_name}…`);
+      const { data, error } = await sb.functions.invoke("hub-api", { body: { action: "sync-stats", member: sel.id } });
       if (error) { let msg = error.message; try { msg = (await error.context.json()).error || msg; } catch (_) {} throw new Error(msg); }
       const errs = Object.entries(data.result || {}).filter(([, v]) => typeof v === "string");
       if (errs.length) toast(`${member(errs[0][0])?.display_name || "Un joueur"} : ${errs[0][1]}`, true);
