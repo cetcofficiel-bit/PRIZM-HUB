@@ -568,3 +568,4 @@ input[type="date"]::-webkit-date-and-time-value, input[type="time"]::-webkit-dat
 input[type="date"]::-webkit-calendar-picker-indicator, input[type="time"]::-webkit-calendar-picker-indicator { filter: invert(1); opacity: .6; }
 .modal { overflow-x: hidden; overscroll-behavior: contain; }
 .modal .chips { flex-wrap: wrap; }
+.stat small:empty { display: none; }
