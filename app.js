@@ -354,7 +354,14 @@ function clearLocalCache() {
 // ---------- Temps réel : l'écran se met à jour quand un coéquipier répond ----------
 function startRealtime() {
   if (S.rt || !sb.channel) return;
-  const onChange = () => {
+  const RT_PAGES = {
+    ph_events: /^#\/(?:$|planning|event)/, ph_rsvps: /^#\/(?:$|planning|event)/,
+    ph_absences: /^#\/(?:$|planning|event|dispos)/, ph_availability: /^#\/(?:$|dispos)/,
+    ph_comps: /^#\/(?:strats\/|compo\/|event)/,
+  };
+  const onChange = (p) => {
+    const re = RT_PAGES[p?.table];
+    if (re && !re.test(location.hash || "#/")) { S.rtPending = true; return; }
     clearTimeout(S.rtTimer);
     S.rtTimer = setTimeout(() => {
       if (Date.now() < (S.quietUntil || 0)) return;
@@ -366,7 +373,7 @@ function startRealtime() {
     }, 700);
   };
   S.rt = sb.channel("prizm-live");
-  ["ph_events", "ph_rsvps", "ph_availability", "ph_absences", "ph_comps", "ph_strats"].forEach((table) =>
+  ["ph_events", "ph_rsvps", "ph_availability", "ph_absences", "ph_comps"].forEach((table) =>
     S.rt.on("postgres_changes", { event: "*", schema: "public", table }, onChange));
   S.rt.subscribe();
 }
@@ -1463,11 +1470,13 @@ async function renderStats(el) {
 // ============================================================
 const ROLE_KEYS = ["Duelist", "Initiator", "Controller", "Sentinel"];
 const ROLE_SHORT = { Duelist: "Duel", Initiator: "Init", Controller: "Contrôle", Sentinel: "Senti" };
+const ROLE_COLOR = { Duelist: "#f08a6c", Initiator: "#8fd6b0", Controller: "#a99cf0", Sentinel: "#e8c97a" };
+const roleTag = (A, name) => { const r = agentOf(A, name).role; return r ? `<span class="role-tag" style="--rc:${ROLE_COLOR[r]}">${ROLE_SHORT[r]}</span>` : ""; };
 
 async function loadCompData() {
   const [comps, stats, A] = await Promise.all([
     sb.from("ph_comps").select("*").order("updated_at", { ascending: false }).then(ok),
-    sb.from("ph_stats").select("member_id,agent,map,won,acs,played_at").order("played_at", { ascending: false }).limit(3000).then(ok).catch(() => []),
+    sb.from("ph_agent_pool").select("member_id,agent,map,n,w,acs_sum").then(ok).catch(() => []),
     gameAssets(),
   ]);
   return { comps: comps || [], stats: stats || [], A };
@@ -1480,11 +1489,12 @@ const compPlayers = () => S.members.filter((m) => m.status !== "staff")
 // Pool d'un joueur : par agent, parties / victoires / ACS, au total et sur la map
 function agentPool(stats, memberId, map) {
   const out = {};
+  // lignes déjà agrégées par la base (ph_agent_pool) : joueur × agent × map
   stats.forEach((s) => {
     if (s.member_id !== memberId || !s.agent) return;
     const o = (out[s.agent] ||= { agent: s.agent, n: 0, w: 0, acs: 0, nm: 0, wm: 0 });
-    o.n++; if (s.won) o.w++; o.acs += s.acs || 0;
-    if (map && s.map === map) { o.nm++; if (s.won) o.wm++; }
+    o.n += s.n; o.w += s.w; o.acs += s.acs_sum || 0;
+    if (map && s.map === map) { o.nm += s.n; o.wm += s.w; }
   });
   return Object.values(out).map((o) => {
     o.acs = Math.round(o.acs / o.n);
@@ -1590,7 +1600,7 @@ async function pageCompoEdit(el, id, preMap) {
       <div class="slot-agent" data-drag-slot="${i}">
         ${x.agent ? `${a.bust || a.icon ? `<img src="${esc(a.icon)}" alt="" draggable="false">` : ""}<button class="slot-x" data-rm="${i}" aria-label="Retirer">${icon("x")}</button>` : `<span class="slot-empty">${i + 1}</span>`}
       </div>
-      <b class="ellipsis">${esc(x.agent || "—")}</b>
+      <b class="ellipsis">${esc(x.agent || "—")}</b>${x.agent ? roleTag(A, x.agent) : ""}
       <button class="slot-player ${m ? "" : "none"}" data-player="${i}">${m ? `${avatar(m, "xs")}<span class="ellipsis">${esc(m.display_name)}</span>` : `<span>Joueur</span>`}</button>
       <span class="slot-stat">${o ? poolLine(o) : m && x.agent && pool.length ? "jamais joué" : ""}</span>
     </div>`;
@@ -1606,7 +1616,7 @@ async function pageCompoEdit(el, id, preMap) {
     if (pool.length) list = [...list].sort((a, b) => (by[b.name]?.score || 0) - (by[a.name]?.score || 0));
     return list.map((a) => {
       const o = by[a.name], w = where[a.name];
-      return `<button class="ap ${o ? "played" : ""} ${w != null ? (w === D.active ? "on" : "used") : ""}" data-ag="${esc(a.name)}" ${a.color ? `style="--agent:${esc(a.color)}"` : ""} title="${esc(a.name)}">
+      return `<button class="ap ${o ? "played" : ""} ${w != null ? (w === D.active ? "on" : "used") : ""}" data-ag="${esc(a.name)}" style="${a.color ? `--agent:${esc(a.color)};` : ""}--rc:${ROLE_COLOR[a.role] || "transparent"}" title="${esc(a.name)}">
         <img src="${esc(a.icon)}" alt="" draggable="false" loading="lazy">
         <span class="ellipsis">${esc(a.name)}</span>
         ${w != null && w !== D.active ? `<i class="ap-at">${w + 1}</i>` : ""}
@@ -1639,7 +1649,7 @@ async function pageCompoEdit(el, id, preMap) {
           <div class="pal-for">${who ? `${avatar(who, "xs")}<span class="ellipsis">${esc(who.display_name)}</span>` : `<span class="muted">Case ${D.active + 1}</span>`}</div>
           <label class="pal-search">${icon("search")}<input id="q" value="${esc(D.q)}" placeholder="Agent" autocomplete="off"></label>
         </div>
-        <div class="seg sm pal-roles"><button data-role="" class="${!D.role ? "on" : ""}">Tous</button>${ROLE_KEYS.map((r) => `<button data-role="${r}" class="${D.role === r ? "on" : ""}">${ROLE_SHORT[r]}</button>`).join("")}</div>
+        <div class="seg sm pal-roles"><button data-role="" class="${!D.role ? "on" : ""}">Tous</button>${ROLE_KEYS.map((r) => `<button data-role="${r}" class="${D.role === r ? "on" : ""}" style="--rc:${ROLE_COLOR[r]}"><i class="rdot"></i>${ROLE_SHORT[r]}</button>`).join("")}</div>
         <div class="agent-pick" id="pal">${paletteHTML()}</div>
       </div>
 
@@ -1876,9 +1886,10 @@ const DRAW_COLORS = ["#f4f4f4", "#8fd6b0", "#e79a9a", "#e3c98a", "#8fb8e7"];
 const SIDE = { atk: "Attaque", def: "Défense" };
 const uid = () => Math.random().toString(36).slice(2, 9);
 
-async function loadStratData() {
+async function loadStratData(id = null) {
   const [strats, comps, A] = await Promise.all([
-    sb.from("ph_strats").select("*").order("updated_at", { ascending: false }).then(ok),
+    id ? sb.from("ph_strats").select("*").eq("id", id).then(ok)
+      : sb.from("ph_strats").select("id,map,side,title,comp_id,updated_at,nsteps,first:steps->0->objs").order("updated_at", { ascending: false }).then(ok),
     sb.from("ph_comps").select("*").order("updated_at", { ascending: false }).then(ok).catch(() => []),
     gameAssets(),
   ]);
@@ -1916,7 +1927,7 @@ async function pageMapHub(el, map, tab) {
       <a class="btn primary sm" href="${tab === "strats" ? `#/strat/new?map=${map}` : `#/compo/new?map=${map}`}">${icon("plus")} ${tab === "strats" ? "Strat" : "Compo"}</a>
     </div>
     ${tab === "strats" ? `<div class="strat-grid">${st.length ? st.map((s) => {
-      const comp = comps.find((c) => c.id === s.comp_id), k = (s.steps || []).length;
+      const comp = comps.find((c) => c.id === s.comp_id), k = s.nsteps ?? (s.steps || []).length;
       return `<a class="card strat-card" href="#/strat/${s.id}">
         <div class="sc-map">${mm.minimap ? `<img src="${esc(mm.minimap)}" alt="" loading="lazy">` : ""}${stratThumb(s)}</div>
         <div class="sc-body">
@@ -1931,13 +1942,13 @@ async function pageMapHub(el, map, tab) {
 }
 
 function stratThumb(st) {
-  const objs = (st.steps?.[0]?.objs || []).filter((o) => o.t === "agent").slice(0, 10);
+  const objs = (st.first || st.steps?.[0]?.objs || []).filter((o) => o.t === "agent").slice(0, 10);
   return `<svg viewBox="0 0 1000 1000" class="sc-dots">${objs.map((o) => `<circle cx="${o.x}" cy="${o.y}" r="24" fill="${o.foe ? "#e79a9a" : "#f4f4f4"}" stroke="#0a0a0a" stroke-width="6"/>`).join("")}</svg>`;
 }
 
 // ---------- Éditeur plein écran ----------
 async function pageStratEdit(el, id, preMap) {
-  const { strats, comps, A } = await loadStratData();
+  const { strats, comps, A } = await loadStratData(id === "new" ? "00000000-0000-0000-0000-000000000000" : id);
   const st = id === "new" ? null : strats.find((x) => x.id === id);
   if (id !== "new" && !st) { el.innerHTML = `<a class="btn ghost sm" href="#/strats">${icon("back")} Strats</a><div class="card empty" style="margin-top:12px"><b>Strat introuvable</b></div>`; return; }
   const key = st ? st.id : `new:${preMap || ""}`;
@@ -2000,33 +2011,34 @@ async function pageStratEdit(el, id, preMap) {
     const sel = o.id === D.sel ? "sel" : "";
     if (o.t === "agent") {
       const a = agentOf(A, o.agent), m = o.member ? member(o.member) : null;
-      return `<g class="ob agent ${o.foe ? "foe" : ""} ${sel}" data-ob="${o.id}" transform="translate(${o.x} ${o.y})">
-        <circle r="24" class="ring"/>${a.icon ? `<image href="${esc(a.icon)}" x="-21" y="-21" width="42" height="42" clip-path="url(#clipAg)"/>` : ""}
-        ${m ? `<text y="42" class="lbl">${esc(m.display_name)}</text>` : ""}</g>`;
+      const nm = m ? m.display_name.slice(0, 14) : "", tw = nm.length * 8.4 + 18;
+      return `<g class="ob agent ${o.foe ? "foe" : "ally"} ${sel}" data-ob="${o.id}" transform="translate(${o.x} ${o.y})">
+        <circle r="28" class="halo"/><circle r="24" class="ring"/>${a.icon ? `<image href="${esc(a.icon)}" x="-21" y="-21" width="42" height="42" clip-path="url(#clipAg)"/>` : ""}
+        ${m ? `<g class="tag" transform="translate(0 44)"><rect x="${(-tw / 2).toFixed(1)}" y="-12" width="${tw.toFixed(1)}" height="24" rx="12"/><text y="1">${esc(nm)}</text></g>` : ""}</g>`;
     }
     if (o.t === "ability") {
       const z = o.size, p = PPM(), col = o.foe ? "#e79a9a" : (agentOf(A, o.agent).color || "#f4f4f4"), rot = o.rot || 0;
       let shape = "";
       if (z?.k === "circle") shape = `<circle r="${(z.r * p).toFixed(1)}" class="area" style="--c:${col}"/>`;
       if (z?.k === "rect") shape = `<rect x="0" y="${(-z.w * p / 2).toFixed(1)}" width="${(z.len * p).toFixed(1)}" height="${(z.w * p).toFixed(1)}" rx="4" class="area" style="--c:${col}" transform="rotate(${rot})"/>`;
-      if (z?.k === "line") shape = `<line x1="0" y1="0" x2="${(z.len * p).toFixed(1)}" y2="0" class="wall" style="--c:${col};--w:${Math.max(7, (z.w || 0) * p).toFixed(1)}" transform="rotate(${rot})"/>`;
+      if (z?.k === "line") { const L = (z.len * p).toFixed(1), W = Math.max(7, (z.w || 0) * p); shape = `<g transform="rotate(${rot})" style="--c:${col};--w:${W.toFixed(1)};--wo:${(W + 5).toFixed(1)}"><line x1="0" y1="0" x2="${L}" y2="0" class="wall-o"/><line x1="0" y1="0" x2="${L}" y2="0" class="wall"/></g>`; }
       if (z?.k === "cross") { const L = (z.len * p).toFixed(1); shape = `<g transform="rotate(${rot})" class="wallg" style="--c:${col}"><line x1="-${L}" y1="0" x2="${L}" y2="0" class="wall"/><line x1="0" y1="-${L}" x2="0" y2="${L}" class="wall"/></g>`; }
       if (z?.k === "lane") { const L = (z.len * p).toFixed(1), h = (z.w * p / 2).toFixed(1); shape = `<g transform="rotate(${rot})" style="--c:${col}"><rect x="0" y="-${h}" width="${L}" height="${(z.w * p).toFixed(1)}" class="area faint"/><line x1="0" y1="-${h}" x2="${L}" y2="-${h}" class="wall"/><line x1="0" y1="${h}" x2="${L}" y2="${h}" class="wall"/></g>`; }
       const len = z ? (z.k === "circle" ? 0 : z.len * p) : 0;
       const handle = sel && len ? `<circle class="rot-h" data-rot="${o.id}" r="12" cx="${(len * Math.cos(rot * Math.PI / 180)).toFixed(1)}" cy="${(len * Math.sin(rot * Math.PI / 180)).toFixed(1)}"/>` : "";
-      return `<g class="ob ability ${sel}" data-ob="${o.id}" transform="translate(${o.x} ${o.y})">${shape}
-        <circle r="15" class="ab-bg"/><image href="${esc(o.icon)}" x="-11" y="-11" width="22" height="22"/>${handle}</g>`;
+      return `<g class="ob ability ${o.foe ? "foe" : "ally"} ${sel}" data-ob="${o.id}" transform="translate(${o.x} ${o.y})" style="--c:${col}">${shape}
+        <circle r="16" class="ab-bg"/><image href="${esc(o.icon)}" x="-11" y="-11" width="22" height="22"/>${handle}</g>`;
     }
     if (o.t === "draw") {
       const d = o.pts.map((pt, i) => `${i ? "L" : "M"}${pt[0]} ${pt[1]}`).join("");
-      return `<g class="ob draw ${sel}" data-ob="${o.id}"><path d="${d}" class="hit"/><path d="${d}" class="stroke" style="--c:${o.color}" ${o.arrow ? 'marker-end="url(#arr)"' : ""}/></g>`;
+      return `<g class="ob draw ${sel}" data-ob="${o.id}"><path d="${d}" class="hit"/><path d="${d}" class="stroke-o"/><path d="${d}" class="stroke" style="--c:${o.color}" ${o.arrow ? 'marker-end="url(#arr)"' : ""}/></g>`;
     }
     if (o.t === "text") return `<g class="ob txt ${sel}" data-ob="${o.id}" transform="translate(${o.x} ${o.y})"><text class="note" style="--c:${o.color}">${esc(o.text)}</text></g>`;
     return "";
   };
 
   // --- panneaux ---
-  const agentTile = (a) => `<button class="ap" data-put="${esc(a.name)}" ${a.member ? `data-mem="${a.member}"` : ""}>${agentIcon(A, a.name)}<span class="ellipsis">${a.member ? esc(member(a.member)?.display_name || a.name) : esc(a.name)}</span></button>`;
+  const agentTile = (a) => `<button class="ap" style="--rc:${ROLE_COLOR[agentOf(A, a.name).role] || "transparent"}" data-put="${esc(a.name)}" ${a.member ? `data-mem="${a.member}"` : ""}>${agentIcon(A, a.name)}<span class="ellipsis">${a.member ? esc(member(a.member)?.display_name || a.name) : esc(a.name)}</span></button>`;
   const panelHTML = () => {
     const o = selObj();
     const head = (title, extra = "") => `<div class="pn-head"><b class="ellipsis grow">${title}</b>${extra}<button class="btn icon ghost sm" data-close-panel>${icon("x")}</button></div>`;
@@ -2048,8 +2060,8 @@ async function pageStratEdit(el, id, preMap) {
     if (D.panel === "agent") {
       const fc = compAgents(), rest = allAgents(A).filter((a) => !fc.some((f) => f.name === a.name)).map((a) => ({ name: a.name }));
       return `${head("Agents", `<div class="seg sm"><button data-foeT="0" class="${!D.foe ? "on" : ""}">Allié</button><button data-foeT="1" class="${D.foe ? "on" : ""}">Ennemi</button></div>`)}
-        ${fc.length ? `<div class="pn-label">Compo</div><div class="agent-pick">${fc.map(agentTile).join("")}</div><div class="pn-label">Autres</div>` : ""}
-        <div class="agent-pick">${rest.map(agentTile).join("")}</div>`;
+        ${fc.length ? `<div class="pn-label">Compo</div><div class="agent-pick">${fc.map(agentTile).join("")}</div>` : ""}
+        ${ROLE_KEYS.map((r) => { const l = rest.filter((a) => agentOf(A, a.name).role === r); return l.length ? `<div class="pn-label role" style="--rc:${ROLE_COLOR[r]}"><i class="rdot"></i>${ROLE_FR[r]}</div><div class="agent-pick">${l.map(agentTile).join("")}</div>` : ""; }).join("")}`;
     }
     if (D.panel === "ability") {
       const fc = compAgents().map((f) => f.name);
@@ -2057,9 +2069,9 @@ async function pageStratEdit(el, id, preMap) {
       const cur = D.abAgent && agentOf(A, D.abAgent).name ? D.abAgent : names[0];
       const abs = [...(agentOf(A, cur).abilities || [])].sort((a, b) => SLOT_ORDER.indexOf(a.slot) - SLOT_ORDER.indexOf(b.slot));
       return `${head("Utils", `<div class="seg sm"><button data-foeT="0" class="${!D.foe ? "on" : ""}">Allié</button><button data-foeT="1" class="${D.foe ? "on" : ""}">Ennemi</button></div>`)}
-        <div class="ab-agents">${names.map((n, i) => `${i === fc.length && fc.length ? '<span class="ab-sep"></span>' : ""}<button class="ab-ag ${n === cur ? "on" : ""}" data-abag="${esc(n)}" title="${esc(n)}">${agentIcon(A, n, "xs")}</button>`).join("")}</div>
+        <div class="ab-agents">${names.map((n, i) => `${i === fc.length && fc.length ? '<span class="ab-sep"></span>' : ""}<button class="ab-ag ${n === cur ? "on" : ""}" style="--rc:${ROLE_COLOR[agentOf(A, n).role] || "transparent"}" data-abag="${esc(n)}" title="${esc(n)}">${agentIcon(A, n, "xs")}</button>`).join("")}</div>
         <div class="ab-list">${abs.map((b) => { const z = abilitySize(b.name); return `<button class="ab-item" data-ab="${esc(b.name)}" data-abic="${esc(b.icon)}" data-abagent="${esc(cur)}">
-          <img src="${esc(b.icon)}" alt="" draggable="false"><span class="key">${SLOT_KEY[b.slot] || ""}</span><span class="ellipsis grow">${esc(b.name)}</span><small>${sizeLabel(z)}</small></button>`; }).join("")}</div>`;
+          <img src="${esc(b.icon)}" alt="" draggable="false"><span class="key ${b.slot === "Ultimate" ? "ult" : ""}">${SLOT_KEY[b.slot] || ""}</span><span class="ellipsis grow">${esc(b.name)}</span><small>${sizeLabel(z)}</small></button>`; }).join("")}</div>`;
     }
     if (D.panel === "draw") return `${head("Dessin")}<div class="pn-row"><div class="colors">${DRAW_COLORS.map((c) => `<button class="col ${D.color === c ? "on" : ""}" data-col="${c}" style="--c:${c}"></button>`).join("")}</div>
         <div class="seg sm"><button data-arrow="1" class="${D.arrow ? "on" : ""}">Flèche</button><button data-arrow="0" class="${!D.arrow ? "on" : ""}">Trait</button></div></div>`;
@@ -2127,7 +2139,7 @@ async function pageStratEdit(el, id, preMap) {
     b.innerHTML = `<defs><clipPath id="clipAg"><circle r="21"/></clipPath>
         <marker id="arr" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="context-stroke"/></marker></defs>
       ${mm.minimap ? `<image href="${esc(mm.minimap)}" x="0" y="0" width="1000" height="1000" class="mini"/>` : `<text x="500" y="500" class="lbl">Minimap indisponible</text>`}
-      ${D.callouts ? `<g class="callouts">${(mm.callouts || []).map((c) => `<text x="${c.u}" y="${c.v}">${esc(c.n)}</text>`).join("")}</g>` : ""}
+      ${D.callouts ? `<g class="callouts">${(mm.callouts || []).map((c) => `<text x="${c.u}" y="${c.v}" class="co-${/^[ABC]$/.test(c.s) ? c.s : /mid/i.test(c.s) ? "M" : "X"}">${esc(c.n)}</text>`).join("")}</g>` : ""}
       <g id="objs">${step().objs.map(objSVG).join("")}</g><g id="live"></g>`;
     applyView();
   };
@@ -2393,7 +2405,8 @@ async function pageStratEdit(el, id, preMap) {
 async function eventCompHTML(e) {
   if (!COMPETITIVE_TYPES.includes(e.type)) return "";
   const [comps, A] = await Promise.all([
-    sb.from("ph_comps").select("*").order("updated_at", { ascending: false }).then(ok).catch(() => []),
+    (e.map ? sb.from("ph_comps").select("id,map,name,slots").or(`map.eq.${e.map}${e.comp_id ? `,id.eq.${e.comp_id}` : ""}`) : sb.from("ph_comps").select("id,map,name,slots"))
+      .order("updated_at", { ascending: false }).then(ok).catch(() => []),
     gameAssets(),
   ]);
   const linked = comps.find((c) => c.id === e.comp_id);

@@ -832,3 +832,44 @@ body.fs-edit #toast-root { bottom: calc(90px + var(--safe-b)); }
 .ob .area.faint { fill: color-mix(in srgb, var(--c) 12%, transparent); stroke: none; }
 .ob .wall { stroke-width: var(--w, 7); }
 .wallg .wall { stroke: var(--c); }
+
+/* ---------- Couleurs & lisibilité (strats, compos) ---------- */
+:root { --atk: #f08a6c; --def: #7fb2f0; --ally: #8fd6b0; --foe: #f07a7a; }
+.role-tag { display: inline-block; font-size: .6rem; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; padding: 1px 6px; border-radius: 5px; color: var(--rc); background: color-mix(in srgb, var(--rc) 16%, transparent); }
+.rdot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--rc); margin-right: 5px; vertical-align: 1px; }
+.pn-label.role { color: var(--rc); font-weight: 600; }
+.ap { box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--rc, transparent) 70%, transparent); }
+.ab-ag { box-shadow: inset 0 -2px 0 var(--rc, transparent); }
+.ab-item .key.ult { background: rgba(232, 201, 122, .2); color: #e8c97a; }
+.side-seg button[data-side="atk"].on { background: var(--atk); color: #140a06; }
+.side-seg button[data-side="def"].on { background: var(--def); color: #06101c; }
+.side-badge { background: color-mix(in srgb, var(--atk) 18%, transparent); color: var(--atk); }
+.side-badge.def { background: color-mix(in srgb, var(--def) 18%, transparent); color: var(--def); }
+
+/* Plateau : contrastes forts, couleurs de camp */
+#board .mini { opacity: 1; filter: brightness(1.08) contrast(1.05); }
+.ob .halo { fill: rgba(0, 0, 0, .55); }
+.ob .ring { fill: #0c0c0c; stroke-width: 4; }
+.ob.agent.ally .ring { stroke: var(--ally); }
+.ob.agent.foe .ring { stroke: var(--foe); }
+.ob.sel .ring { stroke: #fff; stroke-width: 5; }
+.ob .tag rect { fill: rgba(8, 8, 8, .88); stroke: rgba(255, 255, 255, .25); stroke-width: 1.5; }
+.ob .tag text { font-size: 14px; font-weight: 700; fill: #fff; text-anchor: middle; dominant-baseline: middle; }
+.ob .area { fill: color-mix(in srgb, var(--c) 30%, transparent); stroke: var(--c); stroke-width: 2.5; }
+.ob.ability.foe .area { stroke-dasharray: 8 5; }
+.ob .wall-o { stroke: rgba(0, 0, 0, .7); stroke-width: var(--wo, 12); stroke-linecap: round; }
+.ob .wall { stroke: var(--c); stroke-width: var(--w, 7); stroke-linecap: round; opacity: 1; }
+.ob .ab-bg { fill: color-mix(in srgb, var(--c) 35%, #0a0a0a); stroke-width: 3; }
+.ob.ability.ally .ab-bg { stroke: var(--ally); }
+.ob.ability.foe .ab-bg { stroke: var(--foe); }
+.ob.ability.sel .ab-bg { stroke: #fff; stroke-width: 4; }
+.stroke { stroke-width: 6; }
+.stroke-o { fill: none; stroke: rgba(0, 0, 0, .65); stroke-width: 11; stroke-linecap: round; stroke-linejoin: round; }
+.note { font-size: 24px; stroke-width: 6px; }
+.callouts text { font-size: 16px; font-weight: 600; fill: rgba(235, 235, 235, .8); stroke: rgba(0, 0, 0, .85); stroke-width: 4.5px; }
+.callouts .co-A { fill: #f5b38f; }
+.callouts .co-B { fill: #9cc4f5; }
+.callouts .co-C { fill: #c8b6f5; }
+.callouts .co-M { fill: #f0f0f0; }
+.callouts .co-X { fill: rgba(200, 200, 200, .55); font-size: 14px; }
+.scale-bar { color: #ddd; text-shadow: 0 1px 4px #000; }
