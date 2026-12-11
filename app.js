@@ -62,6 +62,8 @@ const I = {
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   bellOff: '<path d="M8.5 5.2A6 6 0 0 1 18 11v4M6 11v5l-1.5 2H17M10 20.5a2 2 0 0 0 4 0M3 3l18 18"/>',
   away: '<path d="M4 20h16M6 20V9l6-5 6 5v11M10 20v-5h4v5"/>',
+  layers: '<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>',
+  wand: '<path d="M4 20 14.5 9.5M17 3v4M15 5h4M20 10v3M18.5 11.5h3"/><path d="m13 8 3 3"/>',
 };
 const icon = (n, cls = "") => `<svg class="i ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${I[n]}</svg>`;
 
@@ -352,7 +354,7 @@ function startRealtime() {
     }, 700);
   };
   S.rt = sb.channel("prizm-live");
-  ["ph_events", "ph_rsvps", "ph_availability", "ph_absences"].forEach((table) =>
+  ["ph_events", "ph_rsvps", "ph_availability", "ph_absences", "ph_comps"].forEach((table) =>
     S.rt.on("postgres_changes", { event: "*", schema: "public", table }, onChange));
   S.rt.subscribe();
 }
@@ -432,6 +434,7 @@ const NAV = [
   ["#/planning", "cal", "Planning"],
   ["#/dispos", "grid", "Dispos"],
   ["#/progres", "chart", "Progrès"],
+  ["#/compos", "layers", "Compos"],
   ["#/equipe", "users", "Équipe"],
 ];
 function renderShell() {
@@ -454,6 +457,8 @@ const ROUTES = [
   [/^#\/dispos$/, (el) => pageDispos(el)],
   [/^#\/progres(?:\/(stats|routine|retours))?$/, (el, m) => pageProgres(el, m[1] || "stats")],
   [/^#\/equipe$/, (el) => pageEquipe(el)],
+  [/^#\/compos$/, (el) => pageCompos(el)],
+  [/^#\/compo\/(new|[\w-]+)(?:\?map=(\w+))?$/, (el, m) => pageCompoEdit(el, m[1], m[2])],
 ];
 let routeSeq = 0;
 async function route() {
@@ -462,7 +467,7 @@ async function route() {
   const hash = location.hash || "#/";
   const seq = ++routeSeq;
   const view = $("#view");
-  const navKey = hash.startsWith("#/event") ? "#/planning" : (NAV.find(([h]) => h !== "#/" && hash.startsWith(h))?.[0] || "#/");
+  const navKey = hash.startsWith("#/event") ? "#/planning" : hash.startsWith("#/compo") ? "#/compos" : (NAV.find(([h]) => h !== "#/" && hash.startsWith(h))?.[0] || "#/");
   $$("[data-nav]").forEach((a) => a.classList.toggle("active", a.dataset.nav === navKey));
   const r = ROUTES.map(([re, fn]) => [hash.match(re), fn]).find(([m]) => m);
   const box = document.createElement("div");
@@ -808,6 +813,7 @@ async function pageEvent(el, id, doAct) {
   ]);
   const st = (mid) => effStatus(rsvps, abs, mid, e);
   const mine = st(S.me.id);
+  const compCard = await eventCompHTML(e).catch(() => "");
   const tit = titulaires();
   const titOk = tit.filter((m) => st(m.id).status === "present").length;
   const missing = Math.max(0, Math.min(5, tit.length || 5) - titOk);
@@ -860,6 +866,8 @@ async function pageEvent(el, id, doAct) {
             <button class="btn block" id="saveDebrief">Enregistrer le bilan</button>
           </div></div>` : ""}
 
+        ${compCard}
+
         ${started ? `<div class="card"><div class="card-title"><h2>Retours anonymes</h2><button class="btn sm" id="fb">${icon("plus")} Retour</button></div>
           ${feedback.length ? feedback.map((f) => fbHTML(f, myFbIds.has(f.id), true)).join("") : '<div class="muted small">Aucun retour.</div>'}</div>` : ""}
       </div>
@@ -895,6 +903,9 @@ async function pageEvent(el, id, doAct) {
     }).eq("id", e.id));
   }, "Bilan enregistré"));
   $("#fb", el)?.addEventListener("click", () => openFeedbackForm(e.id));
+  $("#evcomp", el)?.addEventListener("change", (ev) => act(async () => {
+    ok(await sb.from("ph_events").update({ comp_id: ev.target.value || null }).eq("id", e.id)); route();
+  }, "Compo mise à jour"));
   bindFbDelete(el);
 }
 
@@ -1220,7 +1231,7 @@ async function gameAssets() {
   if (S.assets) return S.assets;
   try {
     const c = JSON.parse(localStorage.getItem("ph_assets") || "null");
-    if (c && c.v === 2 && Date.now() - c.t < 7 * 864e5) return (S.assets = c.d);
+    if (c && c.v === 3 && Date.now() - c.t < 7 * 864e5) return (S.assets = c.d);
   } catch (_) {}
   try {
     const [a, m, t] = await Promise.all([
@@ -1231,13 +1242,13 @@ async function gameAssets() {
     const tiers = (t.data || []).at(-1)?.tiers || [];
     const d = {
       agents: Object.fromEntries((a.data || []).map((x) => [x.displayName.toLowerCase(), {
-        icon: x.displayIcon, bust: x.bustPortrait || x.fullPortrait, role: x.role?.displayName,
+        name: x.displayName, icon: x.displayIcon, bust: x.bustPortrait || x.fullPortrait, role: x.role?.displayName,
         color: x.backgroundGradientColors?.[0] ? `#${x.backgroundGradientColors[0].slice(0, 6)}` : null,
       }])),
       maps: Object.fromEntries((m.data || []).map((x) => [x.displayName.toLowerCase(), { banner: x.listViewIcon, splash: x.splash }])),
       tiers: Object.fromEntries(tiers.filter((x) => x.largeIcon).map((x) => [x.tier, { icon: x.largeIcon, color: x.color ? `#${x.color.slice(0, 6)}` : null }])),
     };
-    try { localStorage.setItem("ph_assets", JSON.stringify({ v: 2, t: Date.now(), d })); } catch (_) {}
+    try { localStorage.setItem("ph_assets", JSON.stringify({ v: 3, t: Date.now(), d })); } catch (_) {}
     return (S.assets = d);
   } catch (_) { return { agents: {}, maps: {}, tiers: {} }; }
 }
@@ -1420,6 +1431,252 @@ async function renderStats(el) {
     });
     route();
   };
+}
+
+// ============================================================
+//  COMPOS
+// ============================================================
+const ROLE_KEYS = ["Duelist", "Initiator", "Controller", "Sentinel"];
+const ROLE_SHORT = { Duelist: "Duel", Initiator: "Init", Controller: "Contrôle", Sentinel: "Senti" };
+
+async function loadCompData() {
+  const [comps, stats, A] = await Promise.all([
+    sb.from("ph_comps").select("*").order("updated_at", { ascending: false }).then(ok),
+    sb.from("ph_stats").select("member_id,agent,map,won,acs,played_at").order("played_at", { ascending: false }).limit(3000).then(ok).catch(() => []),
+    gameAssets(),
+  ]);
+  return { comps: comps || [], stats: stats || [], A };
+}
+const allAgents = (A) => Object.values(A.agents || {}).filter((a) => a.name)
+  .sort((a, b) => (ROLE_KEYS.indexOf(a.role) - ROLE_KEYS.indexOf(b.role)) || a.name.localeCompare(b.name));
+
+// Pool d'un joueur : par agent, parties / victoires / ACS, au total et sur la map
+function agentPool(stats, memberId, map) {
+  const out = {};
+  stats.forEach((s) => {
+    if (s.member_id !== memberId || !s.agent) return;
+    const o = (out[s.agent] ||= { agent: s.agent, n: 0, w: 0, acs: 0, nm: 0, wm: 0 });
+    o.n++; if (s.won) o.w++; o.acs += s.acs || 0;
+    if (map && s.map === map) { o.nm++; if (s.won) o.wm++; }
+  });
+  return Object.values(out).map((o) => {
+    o.acs = Math.round(o.acs / o.n);
+    o.wr = Math.round((o.w / o.n) * 100);
+    o.wrm = o.nm ? Math.round((o.wm / o.nm) * 100) : null;
+    // confort (nombre de parties, la map compte double) × winrate lissé
+    o.score = Math.log2(1 + o.n + 2 * o.nm) * (0.5 + (o.w + o.wm + 2.5) / (o.n + o.nm + 5));
+    return o;
+  }).sort((a, b) => b.score - a.score);
+}
+const poolLine = (o) => (o ? (o.nm ? `${o.nm}p · ${o.wrm}%` : `${o.n}p · ${o.wr}%`) : "");
+
+// Remplit les cases vides : meilleur couple joueur/agent d'abord, sans doublon d'agent
+function autoFill(slots, stats, map) {
+  const used = new Set(slots.map((x) => x.agent).filter(Boolean));
+  const taken = new Set(slots.map((x) => x.member).filter(Boolean));
+  const free = titulaires().concat(S.members.filter((m) => m.status === "remplacant")).filter((m) => !taken.has(m.id));
+  slots.forEach((x) => { if (!x.member && !x.agent && free.length) x.member = free.shift().id; });
+  const pairs = [];
+  slots.forEach((x, i) => {
+    if (x.agent || !x.member) return;
+    agentPool(stats, x.member, map).forEach((o) => pairs.push({ i, agent: o.agent, score: o.score }));
+  });
+  pairs.sort((a, b) => b.score - a.score);
+  const done = new Set();
+  pairs.forEach((p) => { if (done.has(p.i) || used.has(p.agent)) return; slots[p.i].agent = p.agent; used.add(p.agent); done.add(p.i); });
+  return done.size;
+}
+
+function compSlotsHTML(c, A, stats, opts = {}) {
+  const slots = [...(c.slots || [])];
+  while (slots.length < 5) slots.push({});
+  return `<div class="comp-slots ${opts.edit ? "edit" : ""}">${slots.map((x, i) => {
+    const a = agentOf(A, x.agent), m = x.member ? member(x.member) : null;
+    const pool = m && x.agent ? agentPool(stats, m.id, c.map) : [];
+    const o = pool.find((p) => p.agent === x.agent);
+    const inner = `<div class="cs-pic" ${a.color ? `style="--agent:${esc(a.color)}"` : ""}>${x.agent ? agentIcon(A, x.agent, "cs") : `<span class="cs-empty">${icon("plus")}</span>`}</div>
+      <b class="ellipsis">${esc(x.agent || (opts.edit ? "Agent" : "—"))}</b>
+      <span class="ellipsis tiny ${m ? "muted" : "dim"}">${m ? esc(m.display_name) : "—"}</span>
+      ${opts.stats !== false ? `<span class="cs-stat ellipsis">${o ? poolLine(o) : pool.length ? "jamais joué" : ""}</span>` : ""}`;
+    return opts.edit ? `<button type="button" class="cs ${opts.active === i ? "on" : ""}" data-slot="${i}">${inner}</button>` : `<div class="cs">${inner}</div>`;
+  }).join("")}</div>`;
+}
+
+function compCardHTML(c, A, stats) {
+  return `<a class="card comp-card" href="#/compo/${c.id}" ${mapBg(A, c.map)}>
+    <div class="cc-head"><div class="grow" style="min-width:0"><b class="ellipsis" style="display:block">${esc(c.name || c.map)}</b>
+      <span class="tiny muted">${esc(c.map)} · ${relDay(c.updated_at || Date.now())}</span></div>${icon("edit", "dim")}</div>
+    ${compSlotsHTML(c, A, stats)}
+    ${c.notes ? `<div class="cc-notes small muted">${esc(c.notes)}</div>` : ""}
+  </a>`;
+}
+
+async function pageCompos(el) {
+  const { comps, stats, A } = await loadCompData();
+  const counts = comps.reduce((m, c) => ((m[c.map] = (m[c.map] || 0) + 1), m), {});
+  if (S.compMap === undefined) S.compMap = comps[0]?.map || null;
+  const map = S.compMap;
+  const list = map ? comps.filter((c) => c.map === map) : comps;
+  const players = S.members.filter((m) => m.status !== "staff")
+    .sort((a, b) => (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9));
+
+  el.innerHTML = `
+    <div class="page-head row between"><h1>Compos</h1>
+      <a class="btn primary sm" href="#/compo/new${map ? `?map=${encodeURIComponent(map)}` : ""}">${icon("plus")} Compo</a></div>
+    <div class="map-strip">
+      <button class="map-pill all ${!map ? "on" : ""}" data-cmap=""><span>Toutes</span><i>${comps.length}</i></button>
+      ${MAPS.map((m) => `<button class="map-pill ${map === m ? "on" : ""}" data-cmap="${m}" ${mapBg(A, m)}><span>${m}</span>${counts[m] ? `<i>${counts[m]}</i>` : ""}</button>`).join("")}
+    </div>
+    <div class="grid two" style="margin-top:14px">
+      <div class="stack">
+        ${list.length ? list.map((c) => compCardHTML(c, A, stats)).join("")
+          : `<div class="card empty"><b>Aucune compo${map ? ` sur ${esc(map)}` : ""}</b><a class="btn sm" style="margin-top:12px" href="#/compo/new${map ? `?map=${encodeURIComponent(map)}` : ""}">${icon("plus")} Créer</a></div>`}
+      </div>
+      <div class="card"><div class="card-title"><h2>Agents joués${map ? ` · ${esc(map)}` : ""}</h2></div>
+        ${players.map((m) => {
+          const pool = agentPool(stats, m.id, map).slice(0, 5);
+          return `<div class="pool-row">${avatar(m, "sm")}<div class="grow" style="min-width:0"><b class="ellipsis" style="display:block">${esc(m.display_name)}</b>
+            ${pool.length ? `<div class="pool-agents">${pool.map((o) => `<span class="pa ${o.nm ? "map" : ""}" title="${esc(o.agent)} · ${o.n} parties · ${o.wr}%">${agentIcon(A, o.agent, "xs")}<small>${map && o.nm ? o.nm : o.n}</small></span>`).join("")}</div>`
+              : `<span class="tiny dim">${m.riot_name ? "pas de parties" : "pas de Riot ID"}</span>`}</div></div>`;
+        }).join("")}
+      </div>
+    </div>`;
+  $$("[data-cmap]", el).forEach((b) => b.onclick = () => { haptic(8); S.compMap = b.dataset.cmap || null; route(); });
+  const on = $(".map-pill.on", el);
+  if (on) requestAnimationFrame(() => on.scrollIntoView({ inline: "center", block: "nearest" }));
+}
+
+async function pageCompoEdit(el, id, preMap) {
+  const { comps, stats, A } = await loadCompData();
+  const isNew = id === "new";
+  const c = isNew ? null : comps.find((x) => x.id === id);
+  if (!isNew && !c) { el.innerHTML = `<a class="btn ghost sm" href="#/compos">${icon("back")} Compos</a><div class="card empty" style="margin-top:12px"><b>Compo introuvable</b></div>`; return; }
+  // Brouillon gardé en mémoire : un rafraîchissement ne perd rien
+  const key = isNew ? `new:${preMap || ""}` : `${id}:${c.updated_at}`;
+  if (!S.compDraft || S.compDraft.key !== key) {
+    const slots = (c?.slots || []).map((x) => ({ agent: x.agent || null, member: x.member || null }));
+    while (slots.length < 5) slots.push({ agent: null, member: null });
+    S.compDraft = { key, map: c?.map || (preMap && MAPS.includes(decodeURIComponent(preMap)) ? decodeURIComponent(preMap) : S.compMap || MAPS[0]),
+      name: c?.name || "", notes: c?.notes || "", slots, active: 0, role: null };
+  }
+  const D = S.compDraft;
+  const players = S.members.filter((m) => m.status !== "staff")
+    .sort((a, b) => (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9));
+
+  const render = () => {
+    const cur = D.slots[D.active];
+    const usedAgents = new Set(D.slots.filter((_, i) => i !== D.active).map((x) => x.agent).filter(Boolean));
+    const pool = cur.member ? agentPool(stats, cur.member, D.map) : [];
+    const poolBy = Object.fromEntries(pool.map((o) => [o.agent, o]));
+    let agents = allAgents(A).filter((a) => !D.role || a.role === D.role);
+    if (pool.length) agents = agents.sort((a, b) => (poolBy[b.name]?.score || 0) - (poolBy[a.name]?.score || 0));
+    const who = cur.member ? member(cur.member) : null;
+
+    el.innerHTML = `
+      <div class="row between" style="margin:-6px 0 12px">
+        <a class="btn ghost sm" href="#/compos" style="margin-left:-8px">${icon("back")} Compos</a>
+        ${c ? `<div class="row" style="gap:4px">
+          <button class="btn icon ghost" id="dup" title="Dupliquer">${icon("copy")}</button>
+          <button class="btn icon ghost" id="del" title="Supprimer">${icon("trash")}</button></div>` : ""}
+      </div>
+      <div class="card comp-editor" ${mapBg(A, D.map)}>
+        <div class="form-grid">
+          <label class="field">Map<select class="input" id="cmap">${MAPS.map((m) => `<option ${m === D.map ? "selected" : ""}>${m}</option>`).join("")}</select></label>
+          <label class="field">Nom<input class="input" id="cname" maxlength="60" value="${esc(D.name)}" placeholder="${esc(D.map)}"></label>
+        </div>
+        ${compSlotsHTML({ map: D.map, slots: D.slots }, A, stats, { edit: true, active: D.active })}
+        <div class="row" style="gap:8px;margin-top:12px">
+          <button class="btn sm" id="auto">${icon("wand")} Remplir avec les stats</button>
+          <button class="btn sm ghost" id="clear">Vider</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="section-label" style="margin-top:0">Joueur</div>
+        <div class="chips wrap">${players.map((m) => {
+          const at = D.slots.findIndex((x) => x.member === m.id);
+          return `<button class="chip ${cur.member === m.id ? "on" : ""} ${at >= 0 && at !== D.active ? "used" : ""}" data-pm="${m.id}">${avatar(m, "xs")}${esc(m.display_name)}</button>`;
+        }).join("")}<button class="chip ${!cur.member ? "on" : ""}" data-pm="">Personne</button></div>
+
+        <div class="row between" style="margin-top:16px;gap:10px;flex-wrap:wrap">
+          <div class="section-label" style="margin:0">Agent${who ? ` · ${esc(who.display_name)}` : ""}</div>
+          <div class="seg sm"><button data-role="" class="${!D.role ? "on" : ""}">Tous</button>${ROLE_KEYS.map((r) => `<button data-role="${r}" class="${D.role === r ? "on" : ""}">${ROLE_SHORT[r]}</button>`).join("")}</div>
+        </div>
+        <div class="agent-pick">${agents.map((a) => {
+          const o = poolBy[a.name];
+          return `<button class="ap ${cur.agent === a.name ? "on" : ""} ${usedAgents.has(a.name) ? "used" : ""} ${o ? "played" : ""}" data-ag="${esc(a.name)}" ${usedAgents.has(a.name) ? "disabled" : ""} ${a.color ? `style="--agent:${esc(a.color)}"` : ""}>
+            ${agentIcon(A, a.name)}<span class="ellipsis">${esc(a.name)}</span>${o ? `<small>${o.nm ? `${o.nm}·${o.wrm}%` : `${o.n}·${o.wr}%`}</small>` : ""}</button>`;
+        }).join("")}</div>
+      </div>
+
+      <div class="card">
+        <label class="field">Notes<textarea class="input" id="cnotes" maxlength="2000" placeholder="Rôles, plan, qui call…">${esc(D.notes)}</textarea></label>
+        <button class="btn primary block" id="csave" style="margin-top:12px">${c ? "Enregistrer" : "Créer la compo"}</button>
+      </div>`;
+
+    $("#cmap", el).onchange = (ev) => { D.map = ev.target.value; render(); };
+    $("#cname", el).oninput = (ev) => { D.name = ev.target.value; };
+    $("#cnotes", el).oninput = (ev) => { D.notes = ev.target.value; };
+    $$("[data-slot]", el).forEach((b) => b.onclick = () => { haptic(8); D.active = +b.dataset.slot; render(); });
+    $$("[data-pm]", el).forEach((b) => b.onclick = () => {
+      haptic(8);
+      const mid = b.dataset.pm || null;
+      const other = D.slots.findIndex((x, i) => mid && x.member === mid && i !== D.active);
+      if (other >= 0) D.slots[other].member = cur.member; // échange
+      cur.member = mid;
+      render();
+    });
+    $$("[data-role]", el).forEach((b) => b.onclick = () => { D.role = b.dataset.role || null; render(); });
+    $$("[data-ag]", el).forEach((b) => b.onclick = () => {
+      haptic(10);
+      cur.agent = cur.agent === b.dataset.ag ? null : b.dataset.ag;
+      if (cur.agent) { const next = D.slots.findIndex((x) => !x.agent); if (next >= 0) D.active = next; }
+      render();
+    });
+    $("#auto", el).onclick = () => {
+      const n = autoFill(D.slots, stats, D.map);
+      haptic(14);
+      toast(n ? `${n} agent${n > 1 ? "s" : ""} placé${n > 1 ? "s" : ""}` : "Pas assez de parties pour proposer", !n);
+      render();
+    };
+    $("#clear", el).onclick = () => { D.slots.forEach((x) => { x.agent = null; x.member = null; }); D.active = 0; render(); };
+    $("#csave", el).onclick = () => act(async () => {
+      const row = { map: D.map, name: D.name.trim() || null, notes: D.notes.trim() || null,
+        slots: D.slots.map((x) => ({ agent: x.agent || null, member: x.member || null })) };
+      if (c) ok(await sb.from("ph_comps").update(row).eq("id", c.id));
+      else ok(await sb.from("ph_comps").insert(row));
+      S.compDraft = null; S.compMap = D.map;
+      location.hash = "#/compos";
+    }, c ? "Compo enregistrée" : "Compo créée");
+    $("#dup", el)?.addEventListener("click", () => act(async () => {
+      const n = ok(await sb.from("ph_comps").insert({ map: c.map, name: `${c.name || c.map} (copie)`.slice(0, 60), notes: c.notes, slots: c.slots }).select("id").single());
+      S.compDraft = null; location.hash = `#/compo/${n.id}`;
+    }, "Compo dupliquée"));
+    $("#del", el)?.addEventListener("click", () => confirmModal("Supprimer cette compo ?", "", "Supprimer", async () => {
+      ok(await sb.from("ph_comps").delete().eq("id", c.id));
+      S.compDraft = null; toast("Compo supprimée"); location.hash = "#/compos";
+    }));
+  };
+  render();
+}
+
+// Compo liée à un événement
+async function eventCompHTML(e) {
+  if (!COMPETITIVE_TYPES.includes(e.type)) return "";
+  const [comps, A] = await Promise.all([
+    sb.from("ph_comps").select("*").order("updated_at", { ascending: false }).then(ok).catch(() => []),
+    gameAssets(),
+  ]);
+  const linked = comps.find((c) => c.id === e.comp_id);
+  const options = comps.filter((c) => !e.map || c.map === e.map);
+  if (!linked && !options.length) return "";
+  return `<div class="card"><div class="card-title"><h2>Compo</h2>
+      ${linked ? `<a class="btn sm ghost" href="#/compo/${linked.id}">${icon("edit")}</a>` : ""}</div>
+    ${linked ? compSlotsHTML(linked, A, [], { stats: false }) : ""}
+    <select class="input" id="evcomp" style="margin-top:${linked ? 12 : 0}px">
+      <option value="">${linked ? "Retirer la compo" : "Choisir une compo…"}</option>
+      ${options.map((c) => `<option value="${c.id}" ${c.id === e.comp_id ? "selected" : ""}>${esc(c.name || c.map)}${e.map ? "" : ` · ${esc(c.map)}`}</option>`).join("")}
+    </select></div>`;
 }
 
 // ---------- Routine ----------
