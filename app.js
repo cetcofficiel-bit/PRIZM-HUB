@@ -469,8 +469,8 @@ const ROUTES = [
   [/^#\/dispos$/, (el) => pageDispos(el)],
   [/^#\/progres(?:\/(stats|routine|retours))?$/, (el, m) => pageProgres(el, m[1] || "stats")],
   [/^#\/equipe$/, (el) => pageEquipe(el)],
-  [/^#\/compos$/, (el) => pageCompos(el)],
-  [/^#\/strats$/, (el) => pageStrats(el)],
+  [/^#\/(?:compos|strats)$/, (el) => pageStratsHome(el)],
+  [/^#\/strats\/(\w+)(\?compos)?$/, (el, m) => pageMapHub(el, m[1], m[2] ? "compos" : "strats")],
   [/^#\/strat\/(new|[\w-]+)(?:\?map=(\w+))?$/, (el, m) => pageStratEdit(el, m[1], m[2])],
   [/^#\/compo\/(new|[\w-]+)(?:\?map=(\w+))?$/, (el, m) => pageCompoEdit(el, m[1], m[2])],
 ];
@@ -482,6 +482,7 @@ async function route() {
   const hash = location.hash || "#/";
   const seq = ++routeSeq;
   const view = $("#view");
+  document.body.classList.toggle("fs-edit", /^#\/strat\//.test(hash));
   const navKey = hash.startsWith("#/event") ? "#/planning" : /^#\/(compo|strat)/.test(hash) ? "#/strats" : (NAV.find(([h]) => h !== "#/" && hash.startsWith(h))?.[0] || "#/");
   $$("[data-nav]").forEach((a) => a.classList.toggle("active", a.dataset.nav === navKey));
   const r = ROUTES.map(([re, fn]) => [hash.match(re), fn]).find(([m]) => m);
@@ -1533,42 +1534,18 @@ function openMapSheet(current, counts, onPick, withAll = false) {
 }
 async function getAssetsThen(fn) { fn(await gameAssets()); }
 
-async function pageCompos(el) {
-  const { comps, A } = await loadCompData();
-  const counts = comps.reduce((m, c) => ((m[c.map] = (m[c.map] || 0) + 1), m), {});
-  const map = S.compMap && MAPS.includes(S.compMap) ? S.compMap : null;
-  const list = map ? comps.filter((c) => c.map === map) : comps;
-  const groups = map ? [[map, list]] : MAPS.map((m) => [m, list.filter((c) => c.map === m)]).filter(([, l]) => l.length);
-  const newHref = `#/compo/new${map ? `?map=${map}` : ""}`;
-
-  el.innerHTML = `
-    ${stratsTabs("compos")}
-    <button class="map-switch" id="mapSwitch" ${map ? mapBg(A, map) : ""}>
-      <span class="grow"><b>${map || "Toutes les maps"}</b><small>${list.length} compo${list.length > 1 ? "s" : ""}</small></span>${icon("chevron")}
-    </button>
-    <div class="comp-list">
-      ${groups.length ? groups.map(([m, l]) => `
-        ${map ? "" : `<div class="section-label full">${m}</div>`}
-        ${l.map((c) => `<a class="comp-row" href="#/compo/${c.id}" ${mapBg(A, c.map)}>
-          <div class="cr-head"><div class="grow" style="min-width:0"><b class="ellipsis cr-title">${esc(c.name || c.map)}</b><span class="tiny cr-meta">${esc(c.map)} · ${relDay(c.updated_at || Date.now())}</span></div>${icon("chevron", "rot")}</div>
-          ${compMiniHTML(c, A)}</a>`).join("")}`).join("")
-      : `<div class="card empty full"><b>Aucune compo${map ? ` sur ${esc(map)}` : ""}</b><a class="btn sm" style="margin-top:12px" href="${newHref}">${icon("plus")} Créer</a></div>`}
-    </div>`;
-  $("#mapSwitch", el).onclick = () => openMapSheet(map, counts, (m) => { S.compMap = m; route(); }, true);
-}
-
 // ---------- Éditeur ----------
 async function pageCompoEdit(el, id, preMap) {
   const { comps, stats, A } = await loadCompData();
   const c = id === "new" ? null : comps.find((x) => x.id === id);
-  if (id !== "new" && !c) { el.innerHTML = `<a class="btn ghost sm" href="#/compos">${icon("back")} Compos</a><div class="card empty" style="margin-top:12px"><b>Compo introuvable</b></div>`; return; }
+  if (id !== "new" && !c) { el.innerHTML = `<a class="btn ghost sm" href="#/strats">${icon("back")} Strats</a><div class="card empty" style="margin-top:12px"><b>Compo introuvable</b></div>`; return; }
   const key = c ? c.id : `new:${preMap || ""}`;
   // Brouillon gardé en mémoire : un rafraîchissement ne perd rien
   if (!S.compDraft || S.compDraft.key !== key || (!S.compDraft.dirty && c && S.compDraft.stamp !== c.updated_at)) {
     const slots = (c?.slots || []).map((x) => ({ agent: x.agent || null, member: x.member || null }));
     while (slots.length < 5) slots.push({ agent: null, member: null });
     S.compDraft = { key, id: c?.id || null, stamp: c?.updated_at, dirty: false, status: c ? "saved" : "new",
-      map: c?.map || (MAPS.includes(preMap) ? preMap : S.compMap || MAPS[0]),
+      map: c?.map || (MAPS.includes(preMap) ? preMap : MAPS[0]),
       name: c?.name || "", notes: c?.notes || "", slots, active: 0, role: null, q: "", undo: [], redo: [] };
   }
   const D = S.compDraft;
@@ -1641,7 +1618,7 @@ async function pageCompoEdit(el, id, preMap) {
     const cur = D.slots[D.active], who = cur.member ? member(cur.member) : null;
     el.innerHTML = `
       <div class="ce-bar">
-        <a class="btn icon ghost" href="#/compos" aria-label="Compos">${icon("back")}</a>
+        <a class="btn icon ghost" href="#/strats/${D.map}?compos" aria-label="Compos">${icon("back")}</a>
         <button class="map-chip" id="cmap" ${mapBg(A, D.map)}><b>${D.map}</b>${icon("chevron")}</button>
         <span class="grow"></span>
         <span id="cstatus" class="save-dot"></span>
@@ -1732,7 +1709,7 @@ async function pageCompoEdit(el, id, preMap) {
       $("#mdel", box).onclick = () => { close(); confirmModal("Supprimer cette compo ?", D.name || D.map, "Supprimer", async () => {
         clearTimeout(timer); D.dirty = false; S.editFlush = null;
         ok(await sb.from("ph_comps").delete().eq("id", D.id));
-        S.compDraft = null; toast("Compo supprimée"); location.hash = "#/compos";
+        S.compDraft = null; toast("Compo supprimée"); location.hash = `#/strats/${D.map}?compos`;
       }); };
     }));
     $$("[data-player]", el).forEach((b) => b.onclick = (ev) => { ev.stopPropagation(); openPlayerSheet(+b.dataset.player); });
@@ -1826,28 +1803,73 @@ async function pageCompoEdit(el, id, preMap) {
 // ============================================================
 //  STRATS
 // ============================================================
-// Tailles des compétences en mètres (valeurs du jeu : valorant.gs ; smokes : articles).
-// k : circle (r = rayon) · rect (len × w, orientable) · line (len, orientable)
-// est: true = valeur estimée, réglable dans l'éditeur
+// Tailles des compétences, en mètres. Sources : valeurs du jeu (valorant.gs) et
+// wiki officiel (wiki.playvalorant.com). est: true = estimation, réglable.
+// k : circle (r) · rect (len × w, orientable) · line (len, orientable) · cross (bras len) · lane (len, écart w)
 const ABILITY_SIZES = {
-  "sky smoke": { k: "circle", r: 4.1 },
-  "stim beacon": { k: "circle", r: 6.5 },
-  "orbital strike": { k: "circle", r: 9 },
-  "nebula": { k: "circle", r: 4.75 },
-  "paranoia": { k: "rect", len: 25, w: 8.6 },
-  "dark cover": { k: "circle", r: 4.1, est: true },
-  "toxic screen": { k: "line", len: 60 },
-  "shock bolt": { k: "circle", r: 4 },
-  "recon bolt": { k: "circle", r: 30 },
-  "hunter's fury": { k: "rect", len: 66, w: 3.5 },
-  "nanoswarm": { k: "circle", r: 5.25 },
-  "lockdown": { k: "circle", r: 32 },
+  // Astra
+  "nova pulse": { k: "circle", r: 5.25 }, "nebula": { k: "circle", r: 4.75 }, "gravity well": { k: "circle", r: 4.75 }, "cosmic divide": { k: "line", len: 120, est: true },
+  // Breach
+  "aftershock": { k: "rect", len: 10, w: 6 }, "fault line": { k: "rect", len: 30, w: 7, est: true }, "rolling thunder": { k: "rect", len: 32, w: 18, est: true },
+  // Brimstone
+  "sky smoke": { k: "circle", r: 4.1 }, "stim beacon": { k: "circle", r: 6.5 }, "orbital strike": { k: "circle", r: 9 }, "incendiary": { k: "circle", r: 4.5, est: true },
+  // Chamber
+  "trademark": { k: "circle", r: 10 }, "rendezvous": { k: "circle", r: 18 },
+  // Clove
+  "meddle": { k: "circle", r: 4 }, "ruse": { k: "circle", r: 4 },
+  // Cypher
+  "cyber cage": { k: "circle", r: 3.45 }, "trapwire": { k: "line", len: 15 },
+  // Deadlock
+  "gravnet": { k: "circle", r: 6.5 }, "barrier mesh": { k: "cross", len: 10 }, "annihilation": { k: "line", len: 40 },
+  // Fade
+  "seize": { k: "circle", r: 6.58 }, "haunt": { k: "circle", r: 30 }, "nightfall": { k: "rect", len: 40, w: 25, est: true },
+  // Gekko
+  "mosh pit": { k: "circle", r: 6.2 }, "thrash": { k: "circle", r: 8 },
+  // Harbor
+  "cove": { k: "circle", r: 4.6 }, "high tide": { k: "line", len: 60 }, "storm surge": { k: "circle", r: 6 }, "reckoning": { k: "rect", len: 40, w: 5.6 },
+  // Hush
+  "displacement": { k: "circle", r: 5.75 }, "suspension": { k: "circle", r: 9 },
+  // Iso
+  "undercut": { k: "rect", len: 29.5, w: 6 }, "kill contract": { k: "rect", len: 36, w: 14 },
+  // Jett
+  "cloudburst": { k: "circle", r: 3.35 },
+  // KAY/O
+  "frag/ment": { k: "circle", r: 4 }, "zero/point": { k: "circle", r: 15 }, "null/cmd": { k: "circle", r: 42.5 },
+  // Killjoy
+  "nanoswarm": { k: "circle", r: 5.25 }, "alarmbot": { k: "circle", r: 5.5 }, "lockdown": { k: "circle", r: 32 },
+  // Miks
+  "waveform": { k: "circle", r: 4.72 }, "m-pulse": { k: "circle", r: 5.25 }, "bassquake": { k: "rect", len: 40, w: 20, est: true },
+  // Neon
+  "fast lane": { k: "lane", len: 45, w: 3.5 }, "relay bolt": { k: "circle", r: 5 },
+  // Omen
+  "dark cover": { k: "circle", r: 4.1 }, "paranoia": { k: "rect", len: 25, w: 8.6 },
+  // Phoenix
+  "blaze": { k: "line", len: 50 }, "hot hands": { k: "circle", r: 4.5, est: true },
+  // Raze
+  "blast pack": { k: "circle", r: 5 }, "paint shells": { k: "circle", r: 5.5 }, "boom bot": { k: "circle", r: 6 }, "showstopper": { k: "circle", r: 7 },
+  // Sage
+  "barrier orb": { k: "line", len: 10.4, w: 1.5 }, "slow orb": { k: "circle", r: 7, est: true },
+  // Skye
+  "regrowth": { k: "circle", r: 18 },
+  // Sova
+  "shock bolt": { k: "circle", r: 4 }, "recon bolt": { k: "circle", r: 30 }, "hunter's fury": { k: "rect", len: 66, w: 3.5 },
+  // Tejo
+  "special delivery": { k: "circle", r: 5.25 }, "guided salvo": { k: "circle", r: 4.5 }, "stealth drone": { k: "circle", r: 16 },
+  // Veto
+  "chokehold": { k: "circle", r: 6.58 }, "interceptor": { k: "circle", r: 7 },
+  // Viper
+  "poison cloud": { k: "circle", r: 4.5 }, "snake bite": { k: "circle", r: 4.5 }, "toxic screen": { k: "line", len: 60 }, "viper's pit": { k: "circle", r: 15, est: true },
+  // Vyse
+  "shear": { k: "line", len: 12 }, "razorvine": { k: "circle", r: 6.25 }, "steel garden": { k: "circle", r: 28 },
+  // Waylay
+  "saturate": { k: "circle", r: 6 },
 };
 const abilitySize = (name) => {
-  const n = (name || "").toLowerCase();
+  const n = (name || "").toLowerCase().replace(/[’`]/g, "'");
   const key = Object.keys(ABILITY_SIZES).find((k) => n === k || n.startsWith(k));
   return key ? { ...ABILITY_SIZES[key] } : null;
 };
+const sizeLabel = (z) => !z ? "" : `${z.est ? "≈ " : ""}${z.k === "circle" ? `${z.r} m` : z.k === "rect" || z.k === "lane" ? `${z.len}×${z.w} m` : `${z.len} m`}`;
 const SLOT_KEY = { Grenade: "C", Ability1: "Q", Ability2: "E", Ultimate: "X" };
 const SLOT_ORDER = ["Grenade", "Ability1", "Ability2", "Ultimate"];
 const DRAW_COLORS = ["#f4f4f4", "#8fd6b0", "#e79a9a", "#e3c98a", "#8fb8e7"];
@@ -1863,43 +1885,57 @@ async function loadStratData() {
   return { strats: strats || [], comps: comps || [], A };
 }
 
-function stratsTabs(cur) {
-  return `<div class="page-head row between"><h1>Strats</h1>
-    <a class="btn primary sm" href="${cur === "compos" ? `#/compo/new${S.compMap ? `?map=${S.compMap}` : ""}` : `#/strat/new${S.compMap ? `?map=${S.compMap}` : ""}`}">${icon("plus")} ${cur === "compos" ? "Compo" : "Strat"}</a></div>
-    <div class="seg" style="margin-bottom:14px"><a href="#/strats" class="${cur === "strats" ? "on" : ""}">Strats</a><a href="#/compos" class="${cur === "compos" ? "on" : ""}">Compos</a></div>`;
-}
-
-async function pageStrats(el) {
+// ---------- Accueil : une tuile par map ----------
+async function pageStratsHome(el) {
   const { strats, comps, A } = await loadStratData();
-  const counts = strats.reduce((m, c) => ((m[c.map] = (m[c.map] || 0) + 1), m), {});
-  const map = S.compMap && MAPS.includes(S.compMap) ? S.compMap : null;
-  const list = map ? strats.filter((c) => c.map === map) : strats;
-  el.innerHTML = `${stratsTabs("strats")}
-    <button class="map-switch" id="mapSwitch" ${map ? mapBg(A, map) : ""}>
-      <span class="grow"><b>${map || "Toutes les maps"}</b><small>${list.length} strat${list.length > 1 ? "s" : ""}</small></span>${icon("chevron")}</button>
-    <div class="strat-grid">
-      ${list.length ? list.map((st) => {
-        const mm = mapOf(A, st.map), comp = comps.find((c) => c.id === st.comp_id);
-        const n = (st.steps || []).length;
-        return `<a class="card strat-card" href="#/strat/${st.id}">
-          <div class="sc-map">${mm.minimap ? `<img src="${esc(mm.minimap)}" alt="" loading="lazy">` : ""}${stratThumb(st, A)}</div>
-          <div class="sc-body">
-            <div class="row" style="gap:8px"><span class="side-badge ${st.side}">${SIDE[st.side]}</span><span class="tiny muted">${esc(st.map)} · ${n} étape${n > 1 ? "s" : ""}</span></div>
-            <b class="ellipsis">${esc(st.title || "Sans titre")}</b>
-            ${comp ? `<div class="sc-comp">${(comp.slots || []).filter((x) => x.agent).map((x) => agentIcon(A, x.agent, "xs")).join("")}</div>` : ""}
-          </div></a>`;
-      }).join("") : `<div class="card empty" style="grid-column:1/-1"><b>Aucune strat${map ? ` sur ${esc(map)}` : ""}</b><a class="btn sm" style="margin-top:12px" href="#/strat/new${map ? `?map=${map}` : ""}">${icon("plus")} Créer</a></div>`}
-    </div>`;
-  $("#mapSwitch", el).onclick = () => openMapSheet(map, counts, (m) => { S.compMap = m; route(); }, true);
+  const n = (list, m) => list.filter((x) => x.map === m).length;
+  const sorted = [...MAPS].sort((a, b) => (n(strats, b) + n(comps, b)) - (n(strats, a) + n(comps, a)));
+  el.innerHTML = `<div class="page-head"><h1>Strats</h1></div>
+    <div class="map-hub-grid">${sorted.map((m) => {
+      const s = n(strats, m), c = n(comps, m);
+      return `<a class="map-tile" href="#/strats/${m}" ${mapBg(A, m)}>
+        <b>${m}</b><span>${s || c ? `${s} strat${s > 1 ? "s" : ""} · ${c} compo${c > 1 ? "s" : ""}` : "Vide"}</span></a>`;
+    }).join("")}</div>`;
 }
 
-// Aperçu : les agents de la 1re étape
-function stratThumb(st, A) {
+// ---------- Une map : ses strats et ses compos ----------
+async function pageMapHub(el, map, tab) {
+  if (!MAPS.includes(map)) { location.hash = "#/strats"; return; }
+  const { strats, comps, A } = await loadStratData();
+  const st = strats.filter((x) => x.map === map), cp = comps.filter((x) => x.map === map);
+  tab = tab === "compos" ? "compos" : "strats";
+  const mm = mapOf(A, map);
+  el.innerHTML = `
+    <div class="map-hero" ${mapBg(A, map)}>
+      <a class="btn icon ghost" href="#/strats" aria-label="Maps">${icon("back")}</a>
+      <div class="grow"><div class="tiny muted">Map</div><h1>${map}</h1></div>
+      ${mm.minimap ? `<img class="mh-mini" src="${esc(mm.minimap)}" alt="">` : ""}
+    </div>
+    <div class="row between" style="margin:14px 0">
+      <div class="seg"><a href="#/strats/${map}" class="${tab === "strats" ? "on" : ""}">Strats <i class="seg-n">${st.length}</i></a><a href="#/strats/${map}?compos" class="${tab === "compos" ? "on" : ""}">Compos <i class="seg-n">${cp.length}</i></a></div>
+      <a class="btn primary sm" href="${tab === "strats" ? `#/strat/new?map=${map}` : `#/compo/new?map=${map}`}">${icon("plus")} ${tab === "strats" ? "Strat" : "Compo"}</a>
+    </div>
+    ${tab === "strats" ? `<div class="strat-grid">${st.length ? st.map((s) => {
+      const comp = comps.find((c) => c.id === s.comp_id), k = (s.steps || []).length;
+      return `<a class="card strat-card" href="#/strat/${s.id}">
+        <div class="sc-map">${mm.minimap ? `<img src="${esc(mm.minimap)}" alt="" loading="lazy">` : ""}${stratThumb(s)}</div>
+        <div class="sc-body">
+          <div class="row" style="gap:8px"><span class="side-badge ${s.side}">${s.side === "def" ? "DEF" : "ATK"}</span><span class="tiny muted">${k} étape${k > 1 ? "s" : ""}</span></div>
+          <b class="ellipsis">${esc(s.title || "Sans titre")}</b>
+          ${comp ? `<div class="sc-comp">${(comp.slots || []).filter((x) => x.agent).map((x) => agentIcon(A, x.agent, "xs")).join("")}</div>` : ""}
+        </div></a>`;
+    }).join("") : `<div class="card empty" style="grid-column:1/-1"><b>Aucune strat sur ${map}</b><a class="btn sm" style="margin-top:12px" href="#/strat/new?map=${map}">${icon("plus")} Créer</a></div>`}</div>`
+    : `<div class="comp-list" style="margin-top:0">${cp.length ? cp.map((c) => `<a class="comp-row" href="#/compo/${c.id}" ${mapBg(A, c.map)}>
+        <div class="cr-head"><div class="grow" style="min-width:0"><b class="ellipsis cr-title">${esc(c.name || c.map)}</b><span class="tiny cr-meta">${relDay(c.updated_at || Date.now())}</span></div>${icon("chevron", "rot")}</div>
+        ${compMiniHTML(c, A)}</a>`).join("") : `<div class="card empty full"><b>Aucune compo sur ${map}</b><a class="btn sm" style="margin-top:12px" href="#/compo/new?map=${map}">${icon("plus")} Créer</a></div>`}</div>`}`;
+}
+
+function stratThumb(st) {
   const objs = (st.steps?.[0]?.objs || []).filter((o) => o.t === "agent").slice(0, 10);
-  return `<svg viewBox="0 0 1000 1000" class="sc-dots">${objs.map((o) => `<circle cx="${o.x}" cy="${o.y}" r="22" fill="${o.foe ? "#e79a9a" : "#f4f4f4"}" stroke="#0a0a0a" stroke-width="6"/>`).join("")}</svg>`;
+  return `<svg viewBox="0 0 1000 1000" class="sc-dots">${objs.map((o) => `<circle cx="${o.x}" cy="${o.y}" r="24" fill="${o.foe ? "#e79a9a" : "#f4f4f4"}" stroke="#0a0a0a" stroke-width="6"/>`).join("")}</svg>`;
 }
 
-// ---------- Éditeur ----------
+// ---------- Éditeur plein écran ----------
 async function pageStratEdit(el, id, preMap) {
   const { strats, comps, A } = await loadStratData();
   const st = id === "new" ? null : strats.find((x) => x.id === id);
@@ -1907,22 +1943,24 @@ async function pageStratEdit(el, id, preMap) {
   const key = st ? st.id : `new:${preMap || ""}`;
   if (!S.stratDraft || S.stratDraft.key !== key || (!S.stratDraft.dirty && st && S.stratDraft.stamp !== st.updated_at)) {
     S.stratDraft = { key, id: st?.id || null, stamp: st?.updated_at, dirty: false, status: st ? "saved" : "new",
-      map: st?.map || (MAPS.includes(preMap) ? preMap : S.compMap || MAPS[0]), side: st?.side || "atk",
+      map: st?.map || (MAPS.includes(preMap) ? preMap : MAPS[0]), side: st?.side || "atk",
       title: st?.title || "", notes: st?.notes || "", comp_id: st?.comp_id || null,
       steps: st?.steps?.length ? st.steps : [{ id: uid(), name: "Setup", objs: [] }],
-      step: 0, tool: "move", sel: null, color: DRAW_COLORS[0], arrow: true, foe: false, callouts: true,
-      abAgent: null, view: { x: 0, y: 0, s: 1 }, undo: [], redo: [] };
+      step: 0, tool: "move", sel: null, panel: null, color: DRAW_COLORS[0], arrow: true, foe: false, callouts: true,
+      abAgent: null, view: { cx: 500, cy: 500, s: 1 }, undo: [], redo: [] };
   }
   const D = S.stratDraft;
+  D.panel ??= null;
   const MM = () => mapOf(A, D.map);
   const PPM = () => MM().ppm || 7;
   const step = () => D.steps[Math.min(D.step, D.steps.length - 1)];
   const comp = () => comps.find((c) => c.id === D.comp_id);
+  const back = `#/strats/${D.map}`;
 
   // --- historique + sauvegarde auto ---
   const snap = () => JSON.stringify({ map: D.map, side: D.side, title: D.title, notes: D.notes, comp_id: D.comp_id, steps: D.steps });
   const restore = (j) => { Object.assign(D, JSON.parse(j)); D.step = Math.min(D.step, D.steps.length - 1); D.sel = null; };
-  const change = (fn, opts = {}) => { D.undo.push(snap()); if (D.undo.length > 80) D.undo.shift(); D.redo = []; fn(); save(); opts.light ? drawBoard() : paint(); };
+  const change = (fn, full = false) => { D.undo.push(snap()); if (D.undo.length > 80) D.undo.shift(); D.redo = []; fn(); save(); full ? paint() : refresh(); };
   let timer = null;
   const save = () => { D.dirty = true; D.status = "saving"; setStatus(); clearTimeout(timer); timer = setTimeout(flush, 800); };
   const flush = async () => {
@@ -1946,34 +1984,36 @@ async function pageStratEdit(el, id, preMap) {
     const s = $("#cstatus", el); if (!s) return;
     s.className = `save-dot ${D.status}`;
     s.innerHTML = D.status === "saved" ? icon("check") : D.status === "error" ? icon("x") : "";
+    const u = $("#undo", el), r = $("#redo", el); if (u) u.disabled = !D.undo.length; if (r) r.disabled = !D.redo.length;
   };
 
-  // --- objets ---
-  const agentList = () => {
-    const c = comp();
-    const fromComp = c ? (c.slots || []).filter((x) => x.agent).map((x) => ({ name: x.agent, member: x.member })) : [];
-    const rest = allAgents(A).filter((a) => !fromComp.some((f) => f.name === a.name)).map((a) => ({ name: a.name }));
-    return { fromComp, rest };
-  };
-  const center = () => { const v = D.view; const r = board()?.getBoundingClientRect(); const w = r ? 1000 / v.s : 1000; return { x: Math.round(v.x + w / 2), y: Math.round(v.y + w / 2) }; };
-  const addObj = (o) => change(() => { const c = center(); o.id = uid(); o.x ??= c.x + (Math.random() * 40 - 20); o.y ??= c.y + (Math.random() * 40 - 20); step().objs.push(o); D.sel = o.id; D.tool = "move"; });
   const selObj = () => step().objs.find((o) => o.id === D.sel);
+  const compAgents = () => { const c = comp(); return c ? (c.slots || []).filter((x) => x.agent).map((x) => ({ name: x.agent, member: x.member })) : []; };
+  const addObj = (o, at) => change(() => {
+    const c = at || { x: D.view.cx, y: D.view.cy };
+    o.id = uid(); o.x = Math.round(c.x + (at ? 0 : Math.random() * 30 - 15)); o.y = Math.round(c.y + (at ? 0 : Math.random() * 30 - 15));
+    step().objs.push(o); D.sel = o.id;
+  });
 
+  // --- rendu des objets (coordonnées : minimap = 1000 × 1000) ---
   const objSVG = (o) => {
     const sel = o.id === D.sel ? "sel" : "";
     if (o.t === "agent") {
       const a = agentOf(A, o.agent), m = o.member ? member(o.member) : null;
       return `<g class="ob agent ${o.foe ? "foe" : ""} ${sel}" data-ob="${o.id}" transform="translate(${o.x} ${o.y})">
-        <circle r="25" class="ring"/>${a.icon ? `<image href="${esc(a.icon)}" x="-22" y="-22" width="44" height="44" clip-path="url(#clipAg)"/>` : ""}
-        ${m ? `<text y="44" class="lbl">${esc(m.display_name)}</text>` : ""}</g>`;
+        <circle r="24" class="ring"/>${a.icon ? `<image href="${esc(a.icon)}" x="-21" y="-21" width="42" height="42" clip-path="url(#clipAg)"/>` : ""}
+        ${m ? `<text y="42" class="lbl">${esc(m.display_name)}</text>` : ""}</g>`;
     }
     if (o.t === "ability") {
-      const z = o.size, p = PPM(), col = o.foe ? "#e79a9a" : (agentOf(A, o.agent).color || "#f4f4f4");
+      const z = o.size, p = PPM(), col = o.foe ? "#e79a9a" : (agentOf(A, o.agent).color || "#f4f4f4"), rot = o.rot || 0;
       let shape = "";
       if (z?.k === "circle") shape = `<circle r="${(z.r * p).toFixed(1)}" class="area" style="--c:${col}"/>`;
-      if (z?.k === "rect") shape = `<rect x="0" y="${(-z.w * p / 2).toFixed(1)}" width="${(z.len * p).toFixed(1)}" height="${(z.w * p).toFixed(1)}" rx="4" class="area" style="--c:${col}" transform="rotate(${o.rot || 0})"/>`;
-      if (z?.k === "line") shape = `<line x1="0" y1="0" x2="${(z.len * p).toFixed(1)}" y2="0" class="wall" style="--c:${col}" transform="rotate(${o.rot || 0})"/>`;
-      const handle = sel && z && z.k !== "circle" ? `<circle class="rot-h" data-rot="${o.id}" r="13" cx="${(z.len * p * Math.cos((o.rot || 0) * Math.PI / 180)).toFixed(1)}" cy="${(z.len * p * Math.sin((o.rot || 0) * Math.PI / 180)).toFixed(1)}"/>` : "";
+      if (z?.k === "rect") shape = `<rect x="0" y="${(-z.w * p / 2).toFixed(1)}" width="${(z.len * p).toFixed(1)}" height="${(z.w * p).toFixed(1)}" rx="4" class="area" style="--c:${col}" transform="rotate(${rot})"/>`;
+      if (z?.k === "line") shape = `<line x1="0" y1="0" x2="${(z.len * p).toFixed(1)}" y2="0" class="wall" style="--c:${col};--w:${Math.max(7, (z.w || 0) * p).toFixed(1)}" transform="rotate(${rot})"/>`;
+      if (z?.k === "cross") { const L = (z.len * p).toFixed(1); shape = `<g transform="rotate(${rot})" class="wallg" style="--c:${col}"><line x1="-${L}" y1="0" x2="${L}" y2="0" class="wall"/><line x1="0" y1="-${L}" x2="0" y2="${L}" class="wall"/></g>`; }
+      if (z?.k === "lane") { const L = (z.len * p).toFixed(1), h = (z.w * p / 2).toFixed(1); shape = `<g transform="rotate(${rot})" style="--c:${col}"><rect x="0" y="-${h}" width="${L}" height="${(z.w * p).toFixed(1)}" class="area faint"/><line x1="0" y1="-${h}" x2="${L}" y2="-${h}" class="wall"/><line x1="0" y1="${h}" x2="${L}" y2="${h}" class="wall"/></g>`; }
+      const len = z ? (z.k === "circle" ? 0 : z.len * p) : 0;
+      const handle = sel && len ? `<circle class="rot-h" data-rot="${o.id}" r="12" cx="${(len * Math.cos(rot * Math.PI / 180)).toFixed(1)}" cy="${(len * Math.sin(rot * Math.PI / 180)).toFixed(1)}"/>` : "";
       return `<g class="ob ability ${sel}" data-ob="${o.id}" transform="translate(${o.x} ${o.y})">${shape}
         <circle r="15" class="ab-bg"/><image href="${esc(o.icon)}" x="-11" y="-11" width="22" height="22"/>${handle}</g>`;
     }
@@ -1985,135 +2025,157 @@ async function pageStratEdit(el, id, preMap) {
     return "";
   };
 
-  const boardHTML = () => {
-    const mm = MM(), v = D.view, w = 1000 / v.s;
-    const sideTop = D.side === "def";
-    return `<svg id="board" viewBox="${v.x} ${v.y} ${w} ${w}" class="tool-${D.tool}">
-      <defs><clipPath id="clipAg"><circle r="22"/></clipPath>
-        <marker id="arr" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="context-stroke"/></marker></defs>
-      <rect x="-2000" y="-2000" width="5000" height="5000" fill="transparent" class="bg-hit"/>
-      ${mm.minimap ? `<image href="${esc(mm.minimap)}" x="0" y="0" width="1000" height="1000" class="mini"/>` : `<text x="500" y="500" class="lbl">Minimap indisponible</text>`}
-      ${D.callouts ? `<g class="callouts">${(mm.callouts || []).map((c) => `<text x="${c.u}" y="${c.v}">${esc(c.n)}</text>`).join("")}</g>` : ""}
-      <g id="objs">${step().objs.map(objSVG).join("")}</g>
-      <g id="live"></g>
-    </svg>
-    <div class="scale-bar"><i style="width:${Math.round(10 * PPM() * v.s * (board()?.clientWidth || 360) / 1000)}px"></i><span>10 m</span></div>`;
-  };
-
+  // --- panneaux ---
+  const agentTile = (a) => `<button class="ap" data-put="${esc(a.name)}" ${a.member ? `data-mem="${a.member}"` : ""}>${agentIcon(A, a.name)}<span class="ellipsis">${a.member ? esc(member(a.member)?.display_name || a.name) : esc(a.name)}</span></button>`;
   const panelHTML = () => {
     const o = selObj();
+    const head = (title, extra = "") => `<div class="pn-head"><b class="ellipsis grow">${title}</b>${extra}<button class="btn icon ghost sm" data-close-panel>${icon("x")}</button></div>`;
     if (o) {
       const z = o.size;
-      return `<div class="pn-title">${o.t === "agent" ? agentIcon(A, o.agent, "xs") : o.icon ? `<img class="agent-ic xs" src="${esc(o.icon)}" alt="">` : ""}
-          <b class="ellipsis grow">${esc(o.t === "agent" ? o.agent : o.t === "ability" ? o.ab : o.t === "text" ? o.text : "Trait")}</b>
-          <button class="btn icon ghost sm" id="desel" title="Fermer">${icon("x")}</button></div>
-        ${o.t === "agent" ? `<div class="row" style="gap:8px;flex-wrap:wrap">
-            <div class="seg sm"><button data-foe="0" class="${!o.foe ? "on" : ""}">Allié</button><button data-foe="1" class="${o.foe ? "on" : ""}">Ennemi</button></div>
-            <select class="input sm" id="omember"><option value="">Joueur —</option>${compPlayers().map((m) => `<option value="${m.id}" ${o.member === m.id ? "selected" : ""}>${esc(m.display_name)}</option>`).join("")}</select></div>` : ""}
-        ${o.t === "ability" ? `<div class="seg sm" style="margin-bottom:10px"><button data-k="" class="${!z ? "on" : ""}">Icône</button><button data-k="circle" class="${z?.k === "circle" ? "on" : ""}">Zone</button><button data-k="line" class="${z?.k === "line" ? "on" : ""}">Mur</button><button data-k="rect" class="${z?.k === "rect" ? "on" : ""}">Couloir</button></div>
+      return `${head(`${o.t === "agent" ? agentIcon(A, o.agent, "xs") : o.icon ? `<img class="agent-ic xs" src="${esc(o.icon)}" alt="">` : ""} ${esc(o.t === "agent" ? o.agent : o.t === "ability" ? o.ab : o.t === "text" ? o.text : "Trait")}`)}
+        ${o.t === "agent" ? `<div class="pn-row"><div class="seg sm"><button data-foe="0" class="${!o.foe ? "on" : ""}">Allié</button><button data-foe="1" class="${o.foe ? "on" : ""}">Ennemi</button></div>
+            <select class="input sm" id="omember"><option value="">Joueur</option>${compPlayers().map((m) => `<option value="${m.id}" ${o.member === m.id ? "selected" : ""}>${esc(m.display_name)}</option>`).join("")}</select></div>` : ""}
+        ${o.t === "ability" ? `<div class="seg sm shape-seg"><button data-k="" class="${!z ? "on" : ""}">Icône</button><button data-k="circle" class="${z?.k === "circle" ? "on" : ""}">Zone</button><button data-k="line" class="${z?.k === "line" ? "on" : ""}">Mur</button><button data-k="rect" class="${z?.k === "rect" ? "on" : ""}">Couloir</button></div>
           ${z ? `<div class="size-rows">
-            ${z.k === "circle" ? `<label class="size-row"><span>Rayon</span><input type="range" min="1" max="40" step="0.25" value="${z.r}" data-sz="r"><b>${z.r} m</b></label>` : `<label class="size-row"><span>Longueur</span><input type="range" min="2" max="80" step="0.5" value="${z.len}" data-sz="len"><b>${z.len} m</b></label>`}
-            ${z.k === "rect" ? `<label class="size-row"><span>Largeur</span><input type="range" min="1" max="20" step="0.25" value="${z.w}" data-sz="w"><b>${z.w} m</b></label>` : ""}
-            ${z.est ? '<div class="tiny dim">≈ taille estimée</div>' : ""}</div>` : ""}` : ""}
+            ${z.k === "circle" ? `<label class="size-row"><span>Rayon</span><input type="range" min="1" max="45" step="0.25" value="${z.r}" data-sz="r"><b>${z.r} m</b></label>` : `<label class="size-row"><span>Longueur</span><input type="range" min="2" max="120" step="0.5" value="${z.len}" data-sz="len"><b>${z.len} m</b></label>`}
+            ${z.k === "rect" || z.k === "lane" ? `<label class="size-row"><span>Largeur</span><input type="range" min="1" max="30" step="0.25" value="${z.w}" data-sz="w"><b>${z.w} m</b></label>` : ""}
+            ${z.k !== "circle" ? `<div class="tiny dim">Tourne avec le point vert</div>` : ""}
+            ${z.est ? '<div class="tiny dim">≈ taille estimée</div>' : ""}</div>` : ""}
+          <div class="pn-row"><div class="seg sm"><button data-foe="0" class="${!o.foe ? "on" : ""}">Allié</button><button data-foe="1" class="${o.foe ? "on" : ""}">Ennemi</button></div></div>` : ""}
         ${o.t === "draw" || o.t === "text" ? `<div class="colors">${DRAW_COLORS.map((c) => `<button class="col ${o.color === c ? "on" : ""}" data-ocol="${c}" style="--c:${c}"></button>`).join("")}</div>` : ""}
-        <div class="row" style="gap:8px;margin-top:12px">
-          <button class="btn sm" id="odup">${icon("copy")} Dupliquer</button>
-          <button class="btn sm danger" id="odel">${icon("trash")} Supprimer</button></div>`;
+        <div class="pn-row"><button class="btn sm" id="odup">${icon("copy")} Dupliquer</button><button class="btn sm danger" id="odel">${icon("trash")} Supprimer</button></div>`;
     }
-    if (D.tool === "agent") {
-      const { fromComp, rest } = agentList();
-      const tile = (a) => `<button class="ap" data-put="${esc(a.name)}" ${a.member ? `data-mem="${a.member}"` : ""}>${agentIcon(A, a.name)}<span class="ellipsis">${a.member ? esc(member(a.member)?.display_name || a.name) : esc(a.name)}</span></button>`;
-      return `<div class="row between" style="margin-bottom:10px"><div class="seg sm"><button data-foeT="0" class="${!D.foe ? "on" : ""}">Allié</button><button data-foeT="1" class="${D.foe ? "on" : ""}">Ennemi</button></div></div>
-        ${fromComp.length ? `<div class="section-label" style="margin-top:0">Compo</div><div class="agent-pick">${fromComp.map(tile).join("")}</div><div class="section-label">Autres</div>` : ""}
-        <div class="agent-pick">${rest.map(tile).join("")}</div>`;
+    if (D.panel === "agent") {
+      const fc = compAgents(), rest = allAgents(A).filter((a) => !fc.some((f) => f.name === a.name)).map((a) => ({ name: a.name }));
+      return `${head("Agents", `<div class="seg sm"><button data-foeT="0" class="${!D.foe ? "on" : ""}">Allié</button><button data-foeT="1" class="${D.foe ? "on" : ""}">Ennemi</button></div>`)}
+        ${fc.length ? `<div class="pn-label">Compo</div><div class="agent-pick">${fc.map(agentTile).join("")}</div><div class="pn-label">Autres</div>` : ""}
+        <div class="agent-pick">${rest.map(agentTile).join("")}</div>`;
     }
-    if (D.tool === "ability") {
-      const { fromComp } = agentList();
-      const names = fromComp.length ? fromComp.map((f) => f.name) : allAgents(A).map((a) => a.name);
+    if (D.panel === "ability") {
+      const fc = compAgents().map((f) => f.name);
+      const names = [...fc, ...allAgents(A).map((a) => a.name).filter((n) => !fc.includes(n))];
       const cur = D.abAgent && agentOf(A, D.abAgent).name ? D.abAgent : names[0];
-      const ag = agentOf(A, cur);
-      const abs = [...(ag.abilities || [])].sort((a, b) => SLOT_ORDER.indexOf(a.slot) - SLOT_ORDER.indexOf(b.slot));
-      return `<div class="ab-agents">${(fromComp.length ? names : allAgents(A).map((a) => a.name)).map((n) => `<button class="ab-ag ${n === cur ? "on" : ""}" data-abag="${esc(n)}">${agentIcon(A, n, "xs")}</button>`).join("")}</div>
+      const abs = [...(agentOf(A, cur).abilities || [])].sort((a, b) => SLOT_ORDER.indexOf(a.slot) - SLOT_ORDER.indexOf(b.slot));
+      return `${head("Utils", `<div class="seg sm"><button data-foeT="0" class="${!D.foe ? "on" : ""}">Allié</button><button data-foeT="1" class="${D.foe ? "on" : ""}">Ennemi</button></div>`)}
+        <div class="ab-agents">${names.map((n, i) => `${i === fc.length && fc.length ? '<span class="ab-sep"></span>' : ""}<button class="ab-ag ${n === cur ? "on" : ""}" data-abag="${esc(n)}" title="${esc(n)}">${agentIcon(A, n, "xs")}</button>`).join("")}</div>
         <div class="ab-list">${abs.map((b) => { const z = abilitySize(b.name); return `<button class="ab-item" data-ab="${esc(b.name)}" data-abic="${esc(b.icon)}" data-abagent="${esc(cur)}">
-          <img src="${esc(b.icon)}" alt=""><span class="key">${SLOT_KEY[b.slot] || ""}</span><span class="ellipsis grow">${esc(b.name)}</span>
-          ${z ? `<small>${z.k === "circle" ? `${z.r} m` : z.k === "rect" ? `${z.len}×${z.w} m` : `${z.len} m`}</small>` : ""}</button>`; }).join("")}</div>`;
+          <img src="${esc(b.icon)}" alt="" draggable="false"><span class="key">${SLOT_KEY[b.slot] || ""}</span><span class="ellipsis grow">${esc(b.name)}</span><small>${sizeLabel(z)}</small></button>`; }).join("")}</div>`;
     }
-    if (D.tool === "draw") return `<div class="row" style="gap:10px;flex-wrap:wrap"><div class="colors">${DRAW_COLORS.map((c) => `<button class="col ${D.color === c ? "on" : ""}" data-col="${c}" style="--c:${c}"></button>`).join("")}</div>
+    if (D.panel === "draw") return `${head("Dessin")}<div class="pn-row"><div class="colors">${DRAW_COLORS.map((c) => `<button class="col ${D.color === c ? "on" : ""}" data-col="${c}" style="--c:${c}"></button>`).join("")}</div>
         <div class="seg sm"><button data-arrow="1" class="${D.arrow ? "on" : ""}">Flèche</button><button data-arrow="0" class="${!D.arrow ? "on" : ""}">Trait</button></div></div>`;
-    if (D.tool === "text") return `<div class="row" style="gap:8px"><input class="input" id="ttext" maxlength="40" placeholder="Texte"><button class="btn primary" id="tadd">Ajouter</button></div>`;
-    return `<div class="muted small">Touche un élément pour le régler, glisse pour le déplacer.</div>`;
+    if (D.panel === "text") return `${head("Texte")}<div class="pn-row"><input class="input" id="ttext" maxlength="40" placeholder="Texte" style="flex:1"><button class="btn primary" id="tadd">Ajouter</button></div>
+        <div class="colors" style="margin-top:10px">${DRAW_COLORS.map((c) => `<button class="col ${D.color === c ? "on" : ""}" data-col="${c}" style="--c:${c}"></button>`).join("")}</div>`;
+    if (D.panel === "info") {
+      const c = comp();
+      return `${head("Strat")}
+        <label class="field">Nom<input class="input" id="stitle" maxlength="80" value="${esc(D.title)}" placeholder="Nom de la strat"></label>
+        <div class="pn-label">Map</div>
+        <button class="map-chip wide" id="smap2" ${mapBg(A, D.map)}><b>${D.map}</b>${icon("chevron")}</button>
+        <div class="pn-label">Compo</div>
+        <select class="input" id="scomp"><option value="">—</option>${comps.filter((x) => x.map === D.map).map((x) => `<option value="${x.id}" ${x.id === D.comp_id ? "selected" : ""}>${esc(x.name || x.map)}</option>`).join("")}</select>
+        ${c ? `<div style="margin-top:10px">${compMiniHTML(c, A)}</div>` : ""}
+        <label class="field" style="margin-top:12px">Notes · ${esc(step().name)}<textarea class="input" id="snotes" maxlength="1000" placeholder="Timing, calls, qui fait quoi…">${esc(step().note || "")}</textarea></label>`;
+    }
+    return "";
   };
 
-  const TOOLS = [["move", "hand", "Déplacer"], ["agent", "user", "Agent"], ["ability", "spark", "Utils"], ["draw", "pen", "Dessin"], ["text", "type", "Texte"]];
+  const TOOLS = [["move", "hand", "Main", "V"], ["agent", "user", "Agents", "A"], ["ability", "spark", "Utils", "C"], ["draw", "pen", "Dessin", "D"], ["text", "type", "Texte", "T"], ["info", "info", "Strat", "I"]];
   const paint = () => {
-    const c = comp();
-    el.innerHTML = `
-      <div class="ce-bar">
-        <a class="btn icon ghost" href="#/strats" aria-label="Strats">${icon("back")}</a>
+    document.body.classList.add("fs-edit");
+    el.innerHTML = `<div class="sbx">
+      <header class="sbx-top">
+        <a class="btn icon ghost" href="${back}" aria-label="Retour">${icon("back")}</a>
         <button class="map-chip" id="smap" ${mapBg(A, D.map)}><b>${D.map}</b>${icon("chevron")}</button>
         <div class="seg sm side-seg"><button data-side="atk" class="${D.side === "atk" ? "on" : ""}">ATK</button><button data-side="def" class="${D.side === "def" ? "on" : ""}">DEF</button></div>
+        <input class="sbx-title" id="stitleTop" maxlength="80" value="${esc(D.title)}" placeholder="Nom de la strat">
         <span class="grow"></span>
         <span id="cstatus" class="save-dot"></span>
-        <button class="btn icon ghost" id="undo" ${D.undo.length ? "" : "disabled"} title="Annuler (Ctrl+Z)">${icon("undo")}</button>
-        <button class="btn icon ghost" id="redo" ${D.redo.length ? "" : "disabled"} title="Rétablir">${icon("redo")}</button>
+        <button class="btn icon ghost" id="undo" title="Annuler (Ctrl+Z)">${icon("undo")}</button>
+        <button class="btn icon ghost" id="redo" title="Rétablir (Ctrl+Y)">${icon("redo")}</button>
         <button class="btn icon ghost" id="more" title="Plus">${icon("dots")}</button>
+      </header>
+      <div class="sbx-main" id="sbxMain">
+        <svg id="board"></svg>
+        <div class="sbx-steps" id="steps"></div>
+        <nav class="sbx-tools">${TOOLS.map(([k, ic, l, kb]) => `<button class="tl" data-tool="${k}" title="${l} (${kb})">${icon(ic)}<span>${l}</span></button>`).join("")}</nav>
+        <div class="sbx-zoom">
+          <button class="btn icon sm" id="zin" title="Zoom +">${icon("plus")}</button>
+          <button class="btn icon sm" id="zout" title="Zoom −">${icon("minus")}</button>
+          <button class="btn icon sm" id="zfit" title="Tout voir (F)">${icon("fit")}</button>
+          <button class="btn icon sm" id="tcall" title="Noms des zones">${icon("type")}</button>
+        </div>
+        <div class="scale-bar"><i></i><span>10 m</span></div>
+        <div class="sbx-panel" id="panel"></div>
       </div>
-      <input class="ce-name" id="stitle" maxlength="80" value="${esc(D.title)}" placeholder="Nom de la strat">
-      <div class="steps">${D.steps.map((s, i) => `<button class="step ${i === D.step ? "on" : ""}" data-step="${i}"><i>${i + 1}</i>${esc(s.name)}</button>`).join("")}
-        <button class="step add" id="addStep" title="Nouvelle étape">${icon("plus")}</button></div>
-      <div class="sb-layout">
-        <div class="board-wrap">
-          <div class="board-box" id="boardBox">${boardHTML()}</div>
-          <div class="board-ctl">
-            <button class="btn icon sm" id="zin" title="Zoom +">${icon("plus")}</button>
-            <button class="btn icon sm" id="zout" title="Zoom −">${icon("minus")}</button>
-            <button class="btn icon sm" id="zfit" title="Recentrer">${icon("fit")}</button>
-            <button class="btn icon sm ${D.callouts ? "on" : ""}" id="tcall" title="Noms des zones">${icon("type")}</button>
-          </div>
-        </div>
-        <div class="sb-side">
-          <div class="toolbar">${TOOLS.map(([k, ic, l]) => `<button class="tl-btn ${D.tool === k && !D.sel ? "on" : ""}" data-tool="${k}" title="${l}">${icon(ic)}<span>${l}</span></button>`).join("")}</div>
-          <div class="card panel" id="panel">${panelHTML()}</div>
-          <div class="card">
-            <label class="field">Compo<select class="input" id="scomp"><option value="">—</option>${comps.filter((x) => x.map === D.map).map((x) => `<option value="${x.id}" ${x.id === D.comp_id ? "selected" : ""}>${esc(x.name || x.map)}</option>`).join("")}</select></label>
-            ${c ? `<div style="margin-top:10px">${compMiniHTML(c, A)}</div>` : ""}
-            <label class="field" style="margin-top:12px">Notes · ${esc(step().name)}<textarea class="input" id="snotes" maxlength="1000" placeholder="Timing, calls, qui fait quoi…">${esc(step().note || "")}</textarea></label>
-          </div>
-        </div>
-      </div>`;
-    setStatus();
-    bindTop(); bindPanel(); bindBoard();
+    </div>`;
+    setStatus(); bindTop(); refresh(); fitIfNeeded();
+  };
+  // Mise à jour partielle (sans recréer la barre du haut)
+  const refresh = () => {
+    $("#steps", el).innerHTML = `${D.steps.map((s, i) => `<button class="step ${i === D.step ? "on" : ""}" data-step="${i}"><i>${i + 1}</i>${esc(s.name)}</button>`).join("")}<button class="step add" id="addStep" title="Nouvelle étape">${icon("plus")}</button>`;
+    const active = D.sel ? null : D.panel || D.tool;
+    $$("[data-tool]", el).forEach((b) => b.classList.toggle("on", b.dataset.tool === (D.panel === "info" ? "info" : D.tool) && !D.sel));
+    $("#tcall", el).classList.toggle("on", D.callouts);
+    const P = $("#panel", el), html = panelHTML();
+    P.innerHTML = html; P.classList.toggle("open", !!html);
+    void active;
+    drawBoard(); bindSteps(); bindPanel(); setStatus();
+  };
+  const drawBoard = () => {
+    const b = board(), mm = MM();
+    b.setAttribute("class", `tool-${D.tool}`);
+    b.innerHTML = `<defs><clipPath id="clipAg"><circle r="21"/></clipPath>
+        <marker id="arr" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="context-stroke"/></marker></defs>
+      ${mm.minimap ? `<image href="${esc(mm.minimap)}" x="0" y="0" width="1000" height="1000" class="mini"/>` : `<text x="500" y="500" class="lbl">Minimap indisponible</text>`}
+      ${D.callouts ? `<g class="callouts">${(mm.callouts || []).map((c) => `<text x="${c.u}" y="${c.v}">${esc(c.n)}</text>`).join("")}</g>` : ""}
+      <g id="objs">${step().objs.map(objSVG).join("")}</g><g id="live"></g>`;
+    applyView();
   };
   const board = () => $("#board", el);
-  const drawBoard = () => { const b = $("#boardBox", el); if (!b) return paint(); b.innerHTML = boardHTML(); bindBoard(); $("#panel", el).innerHTML = panelHTML(); bindPanel(); syncTools(); };
-  const syncTools = () => $$("[data-tool]", el).forEach((b) => b.classList.toggle("on", b.dataset.tool === D.tool && !D.sel));
+  const redrawObj = (o) => { const g = $(`[data-ob="${o.id}"]`, board()); if (g) g.outerHTML = objSVG(o); };
+
+  // --- vue : centre (cx, cy) + zoom s ; 1 = la map entière tient à l'écran ---
+  const geo = () => { const r = $("#sbxMain", el).getBoundingClientRect(); const k = Math.min(r.width, r.height) / 1000 * 0.94 * D.view.s; return { r, k }; };
+  const applyView = () => {
+    const b = board(); if (!b) return;
+    const { r, k } = geo(); if (!r.width || !r.height) return;
+    const w = r.width / k, h = r.height / k;
+    b.setAttribute("viewBox", `${D.view.cx - w / 2} ${D.view.cy - h / 2} ${w} ${h}`);
+    const i = $(".scale-bar i", el); if (i) i.style.width = `${Math.round(10 * PPM() * k)}px`;
+  };
+  const clampView = () => { const v = D.view; v.s = Math.min(8, Math.max(0.6, v.s)); v.cx = Math.min(1000, Math.max(0, v.cx)); v.cy = Math.min(1000, Math.max(0, v.cy)); };
+  const toSvg = (e) => { const { r, k } = geo(); return { x: D.view.cx + (e.clientX - r.left - r.width / 2) / k, y: D.view.cy + (e.clientY - r.top - r.height / 2) / k }; };
+  const zoomAt = (f, e) => {
+    const p = e ? toSvg(e) : null; D.view.s *= f; clampView();
+    if (p) { const { r, k } = geo(); D.view.cx = p.x - (e.clientX - r.left - r.width / 2) / k; D.view.cy = p.y - (e.clientY - r.top - r.height / 2) / k; clampView(); }
+    applyView();
+  };
+  const fitIfNeeded = () => {
+    applyView();
+    if (S.stratRO) S.stratRO.disconnect();
+    S.stratRO = new ResizeObserver(() => { if (document.body.contains(board())) applyView(); else S.stratRO.disconnect(); });
+    S.stratRO.observe($("#sbxMain", el));
+  };
 
   function bindTop() {
-    $("#smap", el).onclick = () => openMapSheet(D.map, null, (m) => { if (m && m !== D.map) change(() => { D.map = m; D.comp_id = null; D.view = { x: 0, y: 0, s: 1 }; }); });
-    $$("[data-side]", el).forEach((b) => b.onclick = () => { if (D.side !== b.dataset.side) change(() => { D.side = b.dataset.side; }); });
-    $("#stitle", el).oninput = (ev) => { if (!D.typing) { D.undo.push(snap()); D.redo = []; D.typing = true; } D.title = ev.target.value; save(); };
-    $("#stitle", el).onblur = () => { D.typing = false; };
-    $("#snotes", el).oninput = (ev) => { if (!D.typing) { D.undo.push(snap()); D.redo = []; D.typing = true; } step().note = ev.target.value; save(); };
-    $("#snotes", el).onblur = () => { D.typing = false; };
-    $("#scomp", el).onchange = (ev) => change(() => { D.comp_id = ev.target.value || null; });
+    const pickMap = () => openMapSheet(D.map, null, (m) => { if (m && m !== D.map) change(() => { D.map = m; D.comp_id = null; D.view = { cx: 500, cy: 500, s: 1 }; }, true); });
+    $("#smap", el).onclick = pickMap;
+    $$("[data-side]", el).forEach((b) => b.onclick = () => { if (D.side !== b.dataset.side) { change(() => { D.side = b.dataset.side; }); $$("[data-side]", el).forEach((x) => x.classList.toggle("on", x === b)); } });
+    const t = $("#stitleTop", el);
+    t.oninput = () => { if (!D.typing) { D.undo.push(snap()); D.redo = []; D.typing = true; } D.title = t.value; save(); };
+    t.onblur = () => { D.typing = false; };
     $("#undo", el).onclick = undo; $("#redo", el).onclick = redo;
-    $$("[data-step]", el).forEach((b) => {
-      b.onclick = () => { const i = +b.dataset.step; if (i === D.step) return stepMenu(i); D.step = i; D.sel = null; paint(); };
-    });
-    $("#addStep", el).onclick = () => change(() => {
-      const cur = step();
-      D.steps.splice(D.step + 1, 0, { id: uid(), name: ["Setup", "Exec", "Post-plant", "Retake"][D.steps.length] || `Étape ${D.steps.length + 1}`, objs: JSON.parse(JSON.stringify(cur.objs)).map((o) => ({ ...o, id: uid() })) });
-      D.step++; D.sel = null;
-    });
-    $$("[data-tool]", el).forEach((b) => b.onclick = () => { haptic(8); D.tool = b.dataset.tool; D.sel = null; drawBoard(); });
-    const zoom = (f) => { const v = D.view, c = 1000 / v.s / 2, cx = v.x + c, cy = v.y + c; v.s = Math.min(6, Math.max(1, v.s * f)); const n = 1000 / v.s / 2; v.x = cx - n; v.y = cy - n; clampView(); drawBoard(); };
-    $("#zin", el).onclick = () => zoom(1.4); $("#zout", el).onclick = () => zoom(1 / 1.4);
-    $("#zfit", el).onclick = () => { D.view = { x: 0, y: 0, s: 1 }; drawBoard(); };
-    $("#tcall", el).onclick = (ev) => { D.callouts = !D.callouts; ev.currentTarget.classList.toggle("on", D.callouts); drawBoard(); };
+    $$("[data-tool]", el).forEach((b) => b.onclick = () => setTool(b.dataset.tool));
+    $("#zin", el).onclick = () => zoomAt(1.35); $("#zout", el).onclick = () => zoomAt(1 / 1.35);
+    $("#zfit", el).onclick = () => { D.view = { cx: 500, cy: 500, s: 1 }; applyView(); };
+    $("#tcall", el).onclick = () => { D.callouts = !D.callouts; refresh(); };
     $("#more", el).onclick = () => openModal(D.title || "Strat", `<div class="pp-list">
-      ${D.id ? `<button class="pp" id="mdup">${icon("copy")}<span class="grow">Dupliquer la strat</span></button>` : ""}
-      <button class="pp" id="mclear">${icon("refresh")}<span class="grow">Vider l'étape</span></button>
-      ${D.id ? `<button class="pp danger" id="mdel">${icon("trash")}<span class="grow">Supprimer la strat</span></button>` : ""}</div>`, (box, close) => {
+      <button class="pp" id="mmap">${icon("grid")}<span class="grow">Changer de map</span></button>
+      <button class="pp" id="mclear">${icon("refresh")}<span class="grow">Vider l'étape « ${esc(step().name)} »</span></button>
+      ${D.id ? `<button class="pp" id="mdup">${icon("copy")}<span class="grow">Dupliquer la strat</span></button>
+      <button class="pp danger" id="mdel">${icon("trash")}<span class="grow">Supprimer la strat</span></button>` : ""}</div>
+      <div class="tiny dim" style="margin-top:12px">Raccourcis : V A C D T I · Suppr · Ctrl+Z · F</div>`, (box, close) => {
+      $("#mmap", box).onclick = () => { close(); pickMap(); };
       $("#mclear", box).onclick = () => { close(); change(() => { step().objs = []; D.sel = null; }); };
       $("#mdup", box)?.addEventListener("click", () => act(async () => {
         await flush();
@@ -2123,16 +2185,34 @@ async function pageStratEdit(el, id, preMap) {
       $("#mdel", box)?.addEventListener("click", () => { close(); confirmModal("Supprimer cette strat ?", D.title || D.map, "Supprimer", async () => {
         clearTimeout(timer); D.dirty = false; S.editFlush = null;
         ok(await sb.from("ph_strats").delete().eq("id", D.id));
-        S.stratDraft = null; toast("Strat supprimée"); location.hash = "#/strats";
+        S.stratDraft = null; toast("Strat supprimée"); location.hash = back;
       }); });
     });
+    bindBoard();
   }
+  const setTool = (t) => {
+    haptic(8); D.sel = null;
+    if (t === "info") { D.panel = D.panel === "info" ? null : "info"; }
+    else if (D.tool === t && D.panel === t) { D.panel = null; D.tool = "move"; }
+    else { D.tool = t === "agent" || t === "ability" ? "move" : t; D.panel = t === "move" ? null : t; if (t === "agent" || t === "ability") D.tool = "move"; }
+    if (t === "agent" || t === "ability") D.toolTab = t;
+    refresh();
+    $$("[data-tool]", el).forEach((b) => b.classList.toggle("on", b.dataset.tool === (D.panel || D.tool)));
+  };
 
+  function bindSteps() {
+    $$("[data-step]", el).forEach((b) => b.onclick = () => { const i = +b.dataset.step; if (i === D.step) return stepMenu(i); D.step = i; D.sel = null; refresh(); });
+    $("#addStep", el).onclick = () => change(() => {
+      const cur = step();
+      D.steps.splice(D.step + 1, 0, { id: uid(), name: ["Setup", "Exec", "Post-plant", "Retake"][D.steps.length] || `Étape ${D.steps.length + 1}`, objs: JSON.parse(JSON.stringify(cur.objs)).map((o) => ({ ...o, id: uid() })) });
+      D.step++; D.sel = null;
+    });
+  }
   function stepMenu(i) {
     const s = D.steps[i];
     openModal(`Étape ${i + 1}`, `<label class="field">Nom<input class="input" id="sname" maxlength="24" value="${esc(s.name)}"></label>
       <div class="pp-list" style="margin-top:12px">
-        ${i > 0 ? `<button class="pp" id="sleft">${icon("back")}<span class="grow">Avancer</span></button>` : ""}
+        ${i > 0 ? `<button class="pp" id="sleft">${icon("back")}<span class="grow">Avancer d'un cran</span></button>` : ""}
         ${D.steps.length > 1 ? `<button class="pp danger" id="sdel">${icon("trash")}<span class="grow">Supprimer l'étape</span></button>` : ""}
       </div><button class="btn primary block" id="sok" style="margin-top:12px">OK</button>`, (box, close) => {
       $("#sok", box).onclick = () => { const v = $("#sname", box).value.trim(); close(); if (v && v !== s.name) change(() => { s.name = v; }); };
@@ -2144,73 +2224,117 @@ async function pageStratEdit(el, id, preMap) {
   function bindPanel() {
     const P = $("#panel", el); if (!P) return;
     const o = selObj();
-    $("#desel", P)?.addEventListener("click", () => { D.sel = null; drawBoard(); });
-    $("#odel", P)?.addEventListener("click", () => change(() => { step().objs = step().objs.filter((x) => x.id !== D.sel); D.sel = null; }, { light: true }));
-    $("#odup", P)?.addEventListener("click", () => change(() => { const c = JSON.parse(JSON.stringify(o)); c.id = uid(); if (c.pts) c.pts = c.pts.map(([x, y]) => [x + 20, y + 20]); else { c.x += 20; c.y += 20; } step().objs.push(c); D.sel = c.id; }, { light: true }));
-    $$("[data-foe]", P).forEach((b) => b.onclick = () => change(() => { o.foe = b.dataset.foe === "1"; }, { light: true }));
-    $("#omember", P)?.addEventListener("change", (ev) => change(() => { o.member = ev.target.value || null; }, { light: true }));
+    $("[data-close-panel]", P)?.addEventListener("click", () => { D.sel = null; D.panel = null; D.tool = "move"; refresh(); });
+    $("#odel", P)?.addEventListener("click", () => change(() => { step().objs = step().objs.filter((x) => x.id !== D.sel); D.sel = null; }));
+    $("#odup", P)?.addEventListener("click", () => change(() => { const c = JSON.parse(JSON.stringify(o)); c.id = uid(); if (c.pts) c.pts = c.pts.map(([x, y]) => [x + 20, y + 20]); else { c.x += 20; c.y += 20; } step().objs.push(c); D.sel = c.id; }));
+    $$("[data-foe]", P).forEach((b) => b.onclick = () => change(() => { o.foe = b.dataset.foe === "1"; }));
+    $("#omember", P)?.addEventListener("change", (ev) => change(() => { o.member = ev.target.value || null; }));
     $$("[data-k]", P).forEach((b) => b.onclick = () => change(() => {
       const k = b.dataset.k;
       if (!k) { o.size = null; return; }
       const base = abilitySize(o.ab);
       o.size = base && base.k === k ? base : k === "circle" ? { k, r: 4, est: true } : k === "line" ? { k, len: 10, est: true } : { k, len: 15, w: 4, est: true };
-    }, { light: true }));
+    }));
     $$("[data-sz]", P).forEach((r) => {
-      r.oninput = () => { if (!D.typing) { D.undo.push(snap()); D.redo = []; D.typing = true; } o.size[r.dataset.sz] = +r.value; r.nextElementSibling.textContent = `${r.value} m`; const g = $(`[data-ob="${o.id}"]`, el); if (g) g.outerHTML = objSVG(o); save(); };
+      r.oninput = () => { if (!D.typing) { D.undo.push(snap()); D.redo = []; D.typing = true; } o.size[r.dataset.sz] = +r.value; r.nextElementSibling.textContent = `${r.value} m`; redrawObj(o); save(); };
       r.onchange = () => { D.typing = false; };
     });
-    $$("[data-ocol]", P).forEach((b) => b.onclick = () => change(() => { o.color = b.dataset.ocol; }, { light: true }));
+    $$("[data-ocol]", P).forEach((b) => b.onclick = () => change(() => { o.color = b.dataset.ocol; }));
     $$("[data-foeT]", P).forEach((b) => b.onclick = () => { D.foe = b.dataset.foet === "1"; $$("[data-foeT]", P).forEach((x) => x.classList.toggle("on", x === b)); });
-    $$("[data-put]", P).forEach((b) => b.onclick = () => { haptic(10); addObj({ t: "agent", agent: b.dataset.put, member: b.dataset.mem || null, foe: D.foe }); });
-    $$("[data-abag]", P).forEach((b) => b.onclick = () => { D.abAgent = b.dataset.abag; P.innerHTML = panelHTML(); bindPanel(); });
-    $$("[data-ab]", P).forEach((b) => b.onclick = () => { haptic(10); addObj({ t: "ability", agent: b.dataset.abagent, ab: b.dataset.ab, icon: b.dataset.abic, size: abilitySize(b.dataset.ab), rot: 0 }); });
+    $$("[data-abag]", P).forEach((b) => b.onclick = () => { D.abAgent = b.dataset.abag; refresh(); });
     $$("[data-col]", P).forEach((b) => b.onclick = () => { D.color = b.dataset.col; $$("[data-col]", P).forEach((x) => x.classList.toggle("on", x === b)); });
     $$("[data-arrow]", P).forEach((b) => b.onclick = () => { D.arrow = b.dataset.arrow === "1"; $$("[data-arrow]", P).forEach((x) => x.classList.toggle("on", x === b)); });
     const tadd = () => { const v = $("#ttext", P).value.trim(); if (v) addObj({ t: "text", text: v, color: D.color }); };
     $("#tadd", P)?.addEventListener("click", tadd);
     $("#ttext", P)?.addEventListener("keydown", (e) => { if (e.key === "Enter") tadd(); });
+    // infos
+    const st2 = $("#stitle", P);
+    if (st2) { st2.oninput = () => { if (!D.typing) { D.undo.push(snap()); D.redo = []; D.typing = true; } D.title = st2.value; $("#stitleTop", el).value = st2.value; save(); }; st2.onblur = () => { D.typing = false; }; }
+    $("#smap2", P)?.addEventListener("click", () => $("#smap", el).click());
+    $("#scomp", P)?.addEventListener("change", (ev) => change(() => { D.comp_id = ev.target.value || null; }));
+    const sn = $("#snotes", P);
+    if (sn) { sn.oninput = () => { if (!D.typing) { D.undo.push(snap()); D.redo = []; D.typing = true; } step().note = sn.value; save(); }; sn.onblur = () => { D.typing = false; }; }
+    // Palette : toucher = poser au centre ; glisser = poser où on lâche
+    const items = [...$$("[data-put]", P).map((b) => [b, () => ({ t: "agent", agent: b.dataset.put, member: b.dataset.mem || null, foe: D.foe })]),
+      ...$$("[data-ab]", P).map((b) => [b, () => ({ t: "ability", agent: b.dataset.abagent, ab: b.dataset.ab, icon: b.dataset.abic, size: abilitySize(b.dataset.ab), rot: D.side === "def" ? 180 : 0, foe: D.foe })])];
+    items.forEach(([b, make]) => {
+      b.onclick = () => { haptic(10); addObj(make()); if (matchMedia("(max-width: 899px)").matches) { D.panel = null; refresh(); } };
+      b.onpointerdown = (e) => dragFromPalette(e, b, make);
+      b.oncontextmenu = (e) => e.preventDefault();
+    });
   }
 
-  const clampView = () => { const v = D.view, w = 1000 / v.s, m = w * 0.3; v.x = Math.min(1000 - w + m, Math.max(-m, v.x)); v.y = Math.min(1000 - w + m, Math.max(-m, v.y)); if (v.s <= 1) { v.x = 0; v.y = 0; } };
-  const toSvg = (e) => { const b = board(), r = b.getBoundingClientRect(), v = D.view, w = 1000 / v.s; return { x: v.x + (e.clientX - r.left) / r.width * w, y: v.y + (e.clientY - r.top) / r.height * w }; };
+  function dragFromPalette(ev, src, make) {
+    if (ev.button > 0) return;
+    const x0 = ev.clientX, y0 = ev.clientY, touch = ev.pointerType !== "mouse";
+    let ghost = null, armed = !touch;
+    const hold = touch ? setTimeout(() => { armed = true; haptic(15); begin(ev); }, 220) : null;
+    const begin = (e) => {
+      if (ghost) return;
+      const img = src.querySelector("img"); if (!img) return;
+      ghost = document.createElement("img"); ghost.src = img.src; ghost.className = "drag-ghost"; document.body.appendChild(ghost); document.body.classList.add("dragging"); move2(e);
+    };
+    const move2 = (e) => { ghost.style.transform = `translate(${e.clientX - 32}px, ${e.clientY - 32}px)`; };
+    const mv = (e) => {
+      const far = Math.hypot(e.clientX - x0, e.clientY - y0) > 7;
+      if (!armed) { if (far) cleanup(); return; }
+      if (!ghost && far) begin(e);
+      if (ghost) { e.preventDefault(); move2(e); }
+    };
+    const up = (e) => {
+      if (ghost) {
+        ghost.hidden = true; const over = document.elementFromPoint(e.clientX, e.clientY);
+        cleanup(); const k = (ce) => { ce.stopPropagation(); ce.preventDefault(); }; window.addEventListener("click", k, true); setTimeout(() => window.removeEventListener("click", k, true), 60);
+        if (over && over.closest("#board")) { haptic(12); addObj(make(), toSvg(e)); }
+      } else cleanup();
+    };
+    const block = (e) => { if (ghost || (armed && touch)) e.preventDefault(); };
+    const cleanup = () => {
+      clearTimeout(hold); ghost?.remove(); ghost = null; document.body.classList.remove("dragging");
+      window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", cleanup); window.removeEventListener("touchmove", block);
+    };
+    window.addEventListener("pointermove", mv, { passive: false }); window.addEventListener("pointerup", up); window.addEventListener("pointercancel", cleanup); window.addEventListener("touchmove", block, { passive: false });
+  }
 
-  // Plateau : déplacer, dessiner, zoomer (molette / pincer), faire glisser la vue
+  // Plateau : déplacer, tourner, dessiner, zoomer (molette / pincer), faire glisser la vue
   function bindBoard() {
-    const b = board(); if (!b) return;
+    const b = board();
     const pts = new Map();
     let mode = null, target = null, start = null, orig = null, moved = false, path = null, pinch = null;
     b.onpointerdown = (e) => {
-      b.setPointerCapture(e.pointerId);
+      try { b.setPointerCapture(e.pointerId); } catch (_) {}
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (pts.size === 2) { // pincer
+      if (pts.size === 2) {
         const [p1, p2] = [...pts.values()];
-        pinch = { d: Math.hypot(p1.x - p2.x, p1.y - p2.y), s: D.view.s, view: { ...D.view }, mid: toSvg({ clientX: (p1.x + p2.x) / 2, clientY: (p1.y + p2.y) / 2 }) };
+        if (mode === "move" && moved && target) { if (target.pts) target.pts = orig; else Object.assign(target, orig); redrawObj(target); }
         if (mode === "draw") { $("#live", b).innerHTML = ""; path = null; }
+        pinch = { d: Math.hypot(p1.x - p2.x, p1.y - p2.y), s: D.view.s, mid: toSvg({ clientX: (p1.x + p2.x) / 2, clientY: (p1.y + p2.y) / 2 }) };
         mode = "pinch"; return;
       }
-      const p = toSvg(e); start = { p, cx: e.clientX, cy: e.clientY }; moved = false;
-      const rot = e.target.closest("[data-rot]");
-      const g = e.target.closest("[data-ob]");
+      const p = toSvg(e); start = { p, cx: e.clientX, cy: e.clientY, view: { ...D.view } }; moved = false;
+      const rot = e.target.closest("[data-rot]"), g = e.target.closest("[data-ob]");
       if (rot) { mode = "rotate"; target = selObj(); D.undo.push(snap()); D.redo = []; return; }
-      if (D.tool === "draw") { mode = "draw"; path = [[Math.round(p.x), Math.round(p.y)]]; return; }
-      if (g) { mode = "move"; target = step().objs.find((o) => o.id === g.dataset.ob); orig = target.pts ? target.pts.map((q) => [...q]) : { x: target.x, y: target.y }; return; }
-      mode = "pan"; orig = { ...D.view };
+      if (D.tool === "draw" && e.button !== 1) { mode = "draw"; path = [[Math.round(p.x), Math.round(p.y)]]; return; }
+      if (g && e.button !== 1) { mode = "move"; target = step().objs.find((o) => o.id === g.dataset.ob); orig = target.pts ? target.pts.map((q) => [...q]) : { x: target.x, y: target.y }; return; }
+      mode = "pan";
     };
     b.onpointermove = (e) => {
       if (!pts.has(e.pointerId)) return;
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (mode === "pinch" && pts.size === 2) {
+      if (mode === "pinch") {
+        if (pts.size < 2) return;
         const [p1, p2] = [...pts.values()], d = Math.hypot(p1.x - p2.x, p1.y - p2.y);
-        const v = D.view; v.s = Math.min(6, Math.max(1, pinch.s * d / pinch.d));
-        const r = b.getBoundingClientRect(), w = 1000 / v.s, mx = ((p1.x + p2.x) / 2 - r.left) / r.width, my = ((p1.y + p2.y) / 2 - r.top) / r.height;
-        v.x = pinch.mid.x - mx * w; v.y = pinch.mid.y - my * w; clampView(); applyView(); return;
+        D.view.s = pinch.s * d / pinch.d; clampView();
+        const { r, k } = geo(), mx = (p1.x + p2.x) / 2 - r.left - r.width / 2, my = (p1.y + p2.y) / 2 - r.top - r.height / 2;
+        D.view.cx = pinch.mid.x - mx / k; D.view.cy = pinch.mid.y - my / k; clampView(); applyView(); return;
       }
-      if (!mode || mode === "pinch") return;
+      if (!mode) return;
       if (Math.hypot(e.clientX - start.cx, e.clientY - start.cy) > 4) moved = true;
+      if (mode === "pan") { if (!moved) return; const { k } = geo(); D.view.cx = start.view.cx - (e.clientX - start.cx) / k; D.view.cy = start.view.cy - (e.clientY - start.cy) / k; clampView(); applyView(); return; }
       const p = toSvg(e);
       if (mode === "draw") {
         const last = path[path.length - 1];
-        if (Math.hypot(p.x - last[0], p.y - last[1]) > 6 / D.view.s) path.push([Math.round(p.x), Math.round(p.y)]);
+        if (Math.hypot(p.x - last[0], p.y - last[1]) > 5 / D.view.s) path.push([Math.round(p.x), Math.round(p.y)]);
         $("#live", b).innerHTML = `<path d="${path.map((q, i) => `${i ? "L" : "M"}${q[0]} ${q[1]}`).join("")}" class="stroke" style="--c:${D.color}" ${D.arrow ? 'marker-end="url(#arr)"' : ""}/>`;
         return;
       }
@@ -2218,54 +2342,33 @@ async function pageStratEdit(el, id, preMap) {
         const dx = p.x - start.p.x, dy = p.y - start.p.y;
         if (target.pts) target.pts = orig.map(([x, y]) => [Math.round(x + dx), Math.round(y + dy)]);
         else { target.x = Math.round(orig.x + dx); target.y = Math.round(orig.y + dy); }
-        const g = $(`[data-ob="${target.id}"]`, b); if (g) g.outerHTML = objSVG(target);
-        return;
+        redrawObj(target); return;
       }
-      if (mode === "rotate") {
-        target.rot = Math.round(Math.atan2(p.y - target.y, p.x - target.x) * 180 / Math.PI);
-        const g = $(`[data-ob="${target.id}"]`, b); if (g) g.outerHTML = objSVG(target);
-        return;
-      }
-      if (mode === "pan" && moved) {
-        const r = b.getBoundingClientRect(), w = 1000 / D.view.s;
-        D.view.x = orig.x - (e.clientX - start.cx) / r.width * w; D.view.y = orig.y - (e.clientY - start.cy) / r.height * w;
-        clampView(); applyView();
-      }
+      if (mode === "rotate") { target.rot = Math.round(Math.atan2(p.y - target.y, p.x - target.x) * 180 / Math.PI); redrawObj(target); }
     };
     const end = (e) => {
       pts.delete(e.pointerId);
-      if (mode === "pinch") { if (pts.size === 0) mode = null; return; }
+      if (mode === "pinch") { if (!pts.size) mode = null; return; }
       const m = mode; mode = null;
       if (m === "draw") {
         $("#live", b).innerHTML = "";
-        if (path && path.length > 1) { const pp = simplify(path); change(() => { step().objs.push({ id: uid(), t: "draw", pts: pp, color: D.color, arrow: D.arrow }); }, { light: true }); }
+        if (path && path.length > 1) { const pp = path.filter((q, i) => i === 0 || i === path.length - 1 || i % 2 === 0); change(() => { step().objs.push({ id: uid(), t: "draw", pts: pp, color: D.color, arrow: D.arrow }); }); }
         path = null; return;
       }
       if (m === "move") {
-        if (moved) { const after = JSON.stringify(target), now = target.pts ? target.pts : { x: target.x, y: target.y };
+        if (moved) {
+          const now = target.pts ? target.pts : { x: target.x, y: target.y };
           if (target.pts) target.pts = orig; else Object.assign(target, orig);
-          change(() => { if (target.pts) target.pts = now; else Object.assign(target, now); D.sel = target.id; }, { light: true }); void after; }
-        else { D.sel = D.sel === target.id ? null : target.id; drawBoard(); }
+          change(() => { if (target.pts) target.pts = now; else Object.assign(target, now); D.sel = target.id; });
+        } else { D.sel = D.sel === target.id ? null : target.id; if (D.sel) D.panel = null; refresh(); }
         return;
       }
-      if (m === "rotate") { save(); drawBoard(); return; }
-      if (m === "pan" && !moved && D.sel) { D.sel = null; drawBoard(); }
+      if (m === "rotate") { save(); refresh(); return; }
+      if (m === "pan" && !moved && D.sel) { D.sel = null; refresh(); }
     };
     b.onpointerup = end; b.onpointercancel = end;
-    b.onwheel = (e) => {
-      e.preventDefault();
-      const p = toSvg(e), v = D.view, f = Math.exp(-e.deltaY * 0.0015);
-      const ns = Math.min(6, Math.max(1, v.s * f)), r = b.getBoundingClientRect(), w = 1000 / ns;
-      v.s = ns; v.x = p.x - (e.clientX - r.left) / r.width * w; v.y = p.y - (e.clientY - r.top) / r.height * w; clampView(); applyView();
-    };
+    b.onwheel = (e) => { e.preventDefault(); zoomAt(Math.exp(-e.deltaY * 0.0015), e); };
   }
-  const applyView = () => {
-    const b = board(); if (!b) return; const v = D.view, w = 1000 / v.s;
-    b.setAttribute("viewBox", `${v.x} ${v.y} ${w} ${w}`);
-    const sb2 = $(".scale-bar i", el); if (sb2) sb2.style.width = `${Math.round(10 * PPM() * v.s * b.clientWidth / 1000)}px`;
-  };
-  // Lissage léger des traits (moins de points)
-  const simplify = (p) => p.filter((q, i) => i === 0 || i === p.length - 1 || i % 2 === 0);
 
   const undo = () => { if (!D.undo.length) return; D.redo.push(snap()); restore(D.undo.pop()); D.typing = false; save(); paint(); };
   const redo = () => { if (!D.redo.length) return; D.undo.push(snap()); restore(D.redo.pop()); D.typing = false; save(); paint(); };
@@ -2276,10 +2379,11 @@ async function pageStratEdit(el, id, preMap) {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !typing) { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y" && !typing) { e.preventDefault(); redo(); return; }
     if (typing) return;
-    if ((e.key === "Delete" || e.key === "Backspace") && D.sel) change(() => { step().objs = step().objs.filter((x) => x.id !== D.sel); D.sel = null; }, { light: true });
-    if (e.key === "Escape" && D.sel) { D.sel = null; drawBoard(); }
-    const t = { v: "move", a: "agent", c: "ability", d: "draw", t: "text" }[e.key.toLowerCase()];
-    if (t && !e.ctrlKey && !e.metaKey) { D.tool = t; D.sel = null; drawBoard(); }
+    if ((e.key === "Delete" || e.key === "Backspace") && D.sel) change(() => { step().objs = step().objs.filter((x) => x.id !== D.sel); D.sel = null; });
+    if (e.key === "Escape") { D.sel = null; D.panel = null; D.tool = "move"; refresh(); }
+    if (e.key.toLowerCase() === "f" && !e.ctrlKey) { D.view = { cx: 500, cy: 500, s: 1 }; applyView(); }
+    const t = { v: "move", a: "agent", c: "ability", d: "draw", t: "text", i: "info" }[e.key.toLowerCase()];
+    if (t && !e.ctrlKey && !e.metaKey) setTool(t);
   };
   document.addEventListener("keydown", S.stratKeys);
   paint();
