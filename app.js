@@ -67,6 +67,13 @@ const I = {
   undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
   redo: '<path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>',
   dots: '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
+  minus: '<path d="M5 12h14"/>',
+  fit: '<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>',
+  hand: '<path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V12M11 11V4.5a1.5 1.5 0 0 1 3 0V12M14 11.5V6a1.5 1.5 0 0 1 3 0v8c0 4-2.5 7-6.5 7-3 0-4.5-1.5-6-4l-2-3.5a1.4 1.4 0 0 1 2.4-1.5L8 15"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>',
+  spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M18 6l-2.5 2.5M8.5 15.5 6 18"/>',
+  pen: '<path d="M4 20c4-1 6-3 8-6l5-8a2 2 0 0 1 3 2l-6 8c-2 3-5 4-10 4z"/>',
+  type: '<path d="M5 6V4h14v2M12 4v16M9 20h6"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4-4"/>',
   wand: '<path d="M4 20 14.5 9.5M17 3v4M15 5h4M20 10v3M18.5 11.5h3"/><path d="m13 8 3 3"/>',
 };
@@ -359,7 +366,7 @@ function startRealtime() {
     }, 700);
   };
   S.rt = sb.channel("prizm-live");
-  ["ph_events", "ph_rsvps", "ph_availability", "ph_absences", "ph_comps"].forEach((table) =>
+  ["ph_events", "ph_rsvps", "ph_availability", "ph_absences", "ph_comps", "ph_strats"].forEach((table) =>
     S.rt.on("postgres_changes", { event: "*", schema: "public", table }, onChange));
   S.rt.subscribe();
 }
@@ -439,7 +446,7 @@ const NAV = [
   ["#/planning", "cal", "Planning"],
   ["#/dispos", "grid", "Dispos"],
   ["#/progres", "chart", "Progrès"],
-  ["#/compos", "layers", "Compos"],
+  ["#/strats", "layers", "Strats"],
   ["#/equipe", "users", "Équipe"],
 ];
 function renderShell() {
@@ -463,17 +470,19 @@ const ROUTES = [
   [/^#\/progres(?:\/(stats|routine|retours))?$/, (el, m) => pageProgres(el, m[1] || "stats")],
   [/^#\/equipe$/, (el) => pageEquipe(el)],
   [/^#\/compos$/, (el) => pageCompos(el)],
+  [/^#\/strats$/, (el) => pageStrats(el)],
+  [/^#\/strat\/(new|[\w-]+)(?:\?map=(\w+))?$/, (el, m) => pageStratEdit(el, m[1], m[2])],
   [/^#\/compo\/(new|[\w-]+)(?:\?map=(\w+))?$/, (el, m) => pageCompoEdit(el, m[1], m[2])],
 ];
 let routeSeq = 0;
 async function route() {
   if (!$("#view")) renderShell();
-  if (S.compFlush) { const f = S.compFlush; if (!location.hash.startsWith("#/compo/")) S.compFlush = null; f(); }
+  if (S.editFlush) { const f = S.editFlush; if (!/^#\/(compo|strat)\//.test(location.hash)) S.editFlush = null; f(); }
   clearTimers();
   const hash = location.hash || "#/";
   const seq = ++routeSeq;
   const view = $("#view");
-  const navKey = hash.startsWith("#/event") ? "#/planning" : hash.startsWith("#/compo") ? "#/compos" : (NAV.find(([h]) => h !== "#/" && hash.startsWith(h))?.[0] || "#/");
+  const navKey = hash.startsWith("#/event") ? "#/planning" : /^#\/(compo|strat)/.test(hash) ? "#/strats" : (NAV.find(([h]) => h !== "#/" && hash.startsWith(h))?.[0] || "#/");
   $$("[data-nav]").forEach((a) => a.classList.toggle("active", a.dataset.nav === navKey));
   const r = ROUTES.map(([re, fn]) => [hash.match(re), fn]).find(([m]) => m);
   const box = document.createElement("div");
@@ -1237,7 +1246,7 @@ async function gameAssets() {
   if (S.assets) return S.assets;
   try {
     const c = JSON.parse(localStorage.getItem("ph_assets") || "null");
-    if (c && c.v === 3 && Date.now() - c.t < 7 * 864e5) return (S.assets = c.d);
+    if (c && c.v === 4 && Date.now() - c.t < 7 * 864e5) return (S.assets = c.d);
   } catch (_) {}
   try {
     const [a, m, t] = await Promise.all([
@@ -1249,12 +1258,21 @@ async function gameAssets() {
     const d = {
       agents: Object.fromEntries((a.data || []).map((x) => [x.displayName.toLowerCase(), {
         name: x.displayName, icon: x.displayIcon, bust: x.bustPortrait || x.fullPortrait, role: x.role?.displayName,
+        abilities: (x.abilities || []).filter((b) => b.slot !== "Passive" && b.displayIcon).map((b) => ({ slot: b.slot, name: b.displayName, icon: b.displayIcon })),
         color: x.backgroundGradientColors?.[0] ? `#${x.backgroundGradientColors[0].slice(0, 6)}` : null,
       }])),
-      maps: Object.fromEntries((m.data || []).map((x) => [x.displayName.toLowerCase(), { banner: x.listViewIcon, splash: x.splash }])),
+      maps: Object.fromEntries((m.data || []).map((x) => {
+        const uv = (l) => [Math.round((l.y * x.xMultiplier + x.xScalarToAdd) * 1000), Math.round((l.x * x.yMultiplier + x.yScalarToAdd) * 1000)];
+        return [x.displayName.toLowerCase(), {
+          banner: x.listViewIcon, splash: x.splash, minimap: x.xMultiplier ? x.displayIcon : null,
+          // unités de jeu = cm → 1 m = 100 unités ; minimap ramenée à 1000 px
+          ppm: x.xMultiplier ? Math.abs(x.xMultiplier) * 1e5 : null,
+          callouts: x.xMultiplier ? (x.callouts || []).filter((c) => c.location).map((c) => { const [u, v] = uv(c.location); return { n: c.regionName, s: c.superRegionName, u, v }; }) : [],
+        }];
+      })),
       tiers: Object.fromEntries(tiers.filter((x) => x.largeIcon).map((x) => [x.tier, { icon: x.largeIcon, color: x.color ? `#${x.color.slice(0, 6)}` : null }])),
     };
-    try { localStorage.setItem("ph_assets", JSON.stringify({ v: 3, t: Date.now(), d })); } catch (_) {}
+    try { localStorage.setItem("ph_assets", JSON.stringify({ v: 4, t: Date.now(), d })); } catch (_) {}
     return (S.assets = d);
   } catch (_) { return { agents: {}, maps: {}, tiers: {} }; }
 }
@@ -1497,8 +1515,10 @@ function compMiniHTML(c, A) {
   const slots = [...(c.slots || [])]; while (slots.length < 5) slots.push({});
   return `<div class="comp-mini">${slots.map((x) => {
     const m = x.member ? member(x.member) : null, a = agentOf(A, x.agent);
-    return `<div class="cm" ${a.color ? `style="--agent:${esc(a.color)}"` : ""}>${x.agent ? agentIcon(A, x.agent) : '<span class="agent-ic cm-empty"></span>'}
-      <span class="ellipsis">${m ? esc(m.display_name) : "—"}</span></div>`;
+    return `<div class="cm ${x.agent ? "" : "empty"}" ${a.color ? `style="--agent:${esc(a.color)}"` : ""}>
+      <div class="cm-pic">${x.agent ? `<img src="${esc(a.icon || "")}" alt="" loading="lazy">` : ""}</div>
+      <b class="ellipsis">${esc(x.agent || "—")}</b>
+      <span class="cm-player ellipsis">${m ? esc(m.display_name) : ""}</span></div>`;
   }).join("")}</div>`;
 }
 
@@ -1522,18 +1542,17 @@ async function pageCompos(el) {
   const newHref = `#/compo/new${map ? `?map=${map}` : ""}`;
 
   el.innerHTML = `
-    <div class="page-head row between"><h1>Compos</h1><a class="btn primary sm" href="${newHref}">${icon("plus")} Nouvelle</a></div>
+    ${stratsTabs("compos")}
     <button class="map-switch" id="mapSwitch" ${map ? mapBg(A, map) : ""}>
       <span class="grow"><b>${map || "Toutes les maps"}</b><small>${list.length} compo${list.length > 1 ? "s" : ""}</small></span>${icon("chevron")}
     </button>
-    <div class="stack" style="margin-top:14px">
+    <div class="comp-list">
       ${groups.length ? groups.map(([m, l]) => `
-        ${map ? "" : `<div class="section-label">${m}</div>`}
-        ${l.map((c) => `<a class="card comp-row" href="#/compo/${c.id}">
-          <div class="cr-head"><div class="cr-thumb" ${mapBg(A, c.map)}></div>
-            <div class="grow" style="min-width:0"><b class="ellipsis" style="display:block">${esc(c.name || c.map)}</b><span class="tiny muted">${esc(c.map)} · ${relDay(c.updated_at || Date.now())}</span></div>${icon("chevron", "dim rot")}</div>
+        ${map ? "" : `<div class="section-label full">${m}</div>`}
+        ${l.map((c) => `<a class="comp-row" href="#/compo/${c.id}" ${mapBg(A, c.map)}>
+          <div class="cr-head"><div class="grow" style="min-width:0"><b class="ellipsis cr-title">${esc(c.name || c.map)}</b><span class="tiny cr-meta">${esc(c.map)} · ${relDay(c.updated_at || Date.now())}</span></div>${icon("chevron", "rot")}</div>
           ${compMiniHTML(c, A)}</a>`).join("")}`).join("")
-      : `<div class="card empty"><b>Aucune compo${map ? ` sur ${esc(map)}` : ""}</b><a class="btn sm" style="margin-top:12px" href="${newHref}">${icon("plus")} Créer</a></div>`}
+      : `<div class="card empty full"><b>Aucune compo${map ? ` sur ${esc(map)}` : ""}</b><a class="btn sm" style="margin-top:12px" href="${newHref}">${icon("plus")} Créer</a></div>`}
     </div>`;
   $("#mapSwitch", el).onclick = () => openMapSheet(map, counts, (m) => { S.compMap = m; route(); }, true);
 }
@@ -1575,7 +1594,7 @@ async function pageCompoEdit(el, id, preMap) {
     } catch (err) { D.dirty = true; D.status = "error"; toast(friendlyError(err), true); }
     setStatus();
   };
-  S.compFlush = flush;
+  S.editFlush = flush;
   const setStatus = () => {
     const s = $("#cstatus", el); if (!s) return;
     s.className = `save-dot ${D.status}`;
@@ -1711,7 +1730,7 @@ async function pageCompoEdit(el, id, preMap) {
         close(); S.compDraft = null; location.hash = `#/compo/${n.id}`;
       }, "Compo dupliquée");
       $("#mdel", box).onclick = () => { close(); confirmModal("Supprimer cette compo ?", D.name || D.map, "Supprimer", async () => {
-        clearTimeout(timer); D.dirty = false; S.compFlush = null;
+        clearTimeout(timer); D.dirty = false; S.editFlush = null;
         ok(await sb.from("ph_comps").delete().eq("id", D.id));
         S.compDraft = null; toast("Compo supprimée"); location.hash = "#/compos";
       }); };
@@ -1801,6 +1820,468 @@ async function pageCompoEdit(el, id, preMap) {
     if (e.key === "Delete" || e.key === "Backspace") { if (D.slots[D.active].agent) removeAgent(D.active); }
   };
   document.addEventListener("keydown", S.compKeys);
+  paint();
+}
+
+// ============================================================
+//  STRATS
+// ============================================================
+// Tailles des compétences en mètres (valeurs du jeu : valorant.gs ; smokes : articles).
+// k : circle (r = rayon) · rect (len × w, orientable) · line (len, orientable)
+// est: true = valeur estimée, réglable dans l'éditeur
+const ABILITY_SIZES = {
+  "sky smoke": { k: "circle", r: 4.1 },
+  "stim beacon": { k: "circle", r: 6.5 },
+  "orbital strike": { k: "circle", r: 9 },
+  "nebula": { k: "circle", r: 4.75 },
+  "paranoia": { k: "rect", len: 25, w: 8.6 },
+  "dark cover": { k: "circle", r: 4.1, est: true },
+  "toxic screen": { k: "line", len: 60 },
+  "shock bolt": { k: "circle", r: 4 },
+  "recon bolt": { k: "circle", r: 30 },
+  "hunter's fury": { k: "rect", len: 66, w: 3.5 },
+  "nanoswarm": { k: "circle", r: 5.25 },
+  "lockdown": { k: "circle", r: 32 },
+};
+const abilitySize = (name) => {
+  const n = (name || "").toLowerCase();
+  const key = Object.keys(ABILITY_SIZES).find((k) => n === k || n.startsWith(k));
+  return key ? { ...ABILITY_SIZES[key] } : null;
+};
+const SLOT_KEY = { Grenade: "C", Ability1: "Q", Ability2: "E", Ultimate: "X" };
+const SLOT_ORDER = ["Grenade", "Ability1", "Ability2", "Ultimate"];
+const DRAW_COLORS = ["#f4f4f4", "#8fd6b0", "#e79a9a", "#e3c98a", "#8fb8e7"];
+const SIDE = { atk: "Attaque", def: "Défense" };
+const uid = () => Math.random().toString(36).slice(2, 9);
+
+async function loadStratData() {
+  const [strats, comps, A] = await Promise.all([
+    sb.from("ph_strats").select("*").order("updated_at", { ascending: false }).then(ok),
+    sb.from("ph_comps").select("*").order("updated_at", { ascending: false }).then(ok).catch(() => []),
+    gameAssets(),
+  ]);
+  return { strats: strats || [], comps: comps || [], A };
+}
+
+function stratsTabs(cur) {
+  return `<div class="page-head row between"><h1>Strats</h1>
+    <a class="btn primary sm" href="${cur === "compos" ? `#/compo/new${S.compMap ? `?map=${S.compMap}` : ""}` : `#/strat/new${S.compMap ? `?map=${S.compMap}` : ""}`}">${icon("plus")} ${cur === "compos" ? "Compo" : "Strat"}</a></div>
+    <div class="seg" style="margin-bottom:14px"><a href="#/strats" class="${cur === "strats" ? "on" : ""}">Strats</a><a href="#/compos" class="${cur === "compos" ? "on" : ""}">Compos</a></div>`;
+}
+
+async function pageStrats(el) {
+  const { strats, comps, A } = await loadStratData();
+  const counts = strats.reduce((m, c) => ((m[c.map] = (m[c.map] || 0) + 1), m), {});
+  const map = S.compMap && MAPS.includes(S.compMap) ? S.compMap : null;
+  const list = map ? strats.filter((c) => c.map === map) : strats;
+  el.innerHTML = `${stratsTabs("strats")}
+    <button class="map-switch" id="mapSwitch" ${map ? mapBg(A, map) : ""}>
+      <span class="grow"><b>${map || "Toutes les maps"}</b><small>${list.length} strat${list.length > 1 ? "s" : ""}</small></span>${icon("chevron")}</button>
+    <div class="strat-grid">
+      ${list.length ? list.map((st) => {
+        const mm = mapOf(A, st.map), comp = comps.find((c) => c.id === st.comp_id);
+        const n = (st.steps || []).length;
+        return `<a class="card strat-card" href="#/strat/${st.id}">
+          <div class="sc-map">${mm.minimap ? `<img src="${esc(mm.minimap)}" alt="" loading="lazy">` : ""}${stratThumb(st, A)}</div>
+          <div class="sc-body">
+            <div class="row" style="gap:8px"><span class="side-badge ${st.side}">${SIDE[st.side]}</span><span class="tiny muted">${esc(st.map)} · ${n} étape${n > 1 ? "s" : ""}</span></div>
+            <b class="ellipsis">${esc(st.title || "Sans titre")}</b>
+            ${comp ? `<div class="sc-comp">${(comp.slots || []).filter((x) => x.agent).map((x) => agentIcon(A, x.agent, "xs")).join("")}</div>` : ""}
+          </div></a>`;
+      }).join("") : `<div class="card empty" style="grid-column:1/-1"><b>Aucune strat${map ? ` sur ${esc(map)}` : ""}</b><a class="btn sm" style="margin-top:12px" href="#/strat/new${map ? `?map=${map}` : ""}">${icon("plus")} Créer</a></div>`}
+    </div>`;
+  $("#mapSwitch", el).onclick = () => openMapSheet(map, counts, (m) => { S.compMap = m; route(); }, true);
+}
+
+// Aperçu : les agents de la 1re étape
+function stratThumb(st, A) {
+  const objs = (st.steps?.[0]?.objs || []).filter((o) => o.t === "agent").slice(0, 10);
+  return `<svg viewBox="0 0 1000 1000" class="sc-dots">${objs.map((o) => `<circle cx="${o.x}" cy="${o.y}" r="22" fill="${o.foe ? "#e79a9a" : "#f4f4f4"}" stroke="#0a0a0a" stroke-width="6"/>`).join("")}</svg>`;
+}
+
+// ---------- Éditeur ----------
+async function pageStratEdit(el, id, preMap) {
+  const { strats, comps, A } = await loadStratData();
+  const st = id === "new" ? null : strats.find((x) => x.id === id);
+  if (id !== "new" && !st) { el.innerHTML = `<a class="btn ghost sm" href="#/strats">${icon("back")} Strats</a><div class="card empty" style="margin-top:12px"><b>Strat introuvable</b></div>`; return; }
+  const key = st ? st.id : `new:${preMap || ""}`;
+  if (!S.stratDraft || S.stratDraft.key !== key || (!S.stratDraft.dirty && st && S.stratDraft.stamp !== st.updated_at)) {
+    S.stratDraft = { key, id: st?.id || null, stamp: st?.updated_at, dirty: false, status: st ? "saved" : "new",
+      map: st?.map || (MAPS.includes(preMap) ? preMap : S.compMap || MAPS[0]), side: st?.side || "atk",
+      title: st?.title || "", notes: st?.notes || "", comp_id: st?.comp_id || null,
+      steps: st?.steps?.length ? st.steps : [{ id: uid(), name: "Setup", objs: [] }],
+      step: 0, tool: "move", sel: null, color: DRAW_COLORS[0], arrow: true, foe: false, callouts: true,
+      abAgent: null, view: { x: 0, y: 0, s: 1 }, undo: [], redo: [] };
+  }
+  const D = S.stratDraft;
+  const MM = () => mapOf(A, D.map);
+  const PPM = () => MM().ppm || 7;
+  const step = () => D.steps[Math.min(D.step, D.steps.length - 1)];
+  const comp = () => comps.find((c) => c.id === D.comp_id);
+
+  // --- historique + sauvegarde auto ---
+  const snap = () => JSON.stringify({ map: D.map, side: D.side, title: D.title, notes: D.notes, comp_id: D.comp_id, steps: D.steps });
+  const restore = (j) => { Object.assign(D, JSON.parse(j)); D.step = Math.min(D.step, D.steps.length - 1); D.sel = null; };
+  const change = (fn, opts = {}) => { D.undo.push(snap()); if (D.undo.length > 80) D.undo.shift(); D.redo = []; fn(); save(); opts.light ? drawBoard() : paint(); };
+  let timer = null;
+  const save = () => { D.dirty = true; D.status = "saving"; setStatus(); clearTimeout(timer); timer = setTimeout(flush, 800); };
+  const flush = async () => {
+    clearTimeout(timer); timer = null;
+    if (!D.dirty) return;
+    const row = { map: D.map, side: D.side, title: D.title.trim() || null, notes: D.notes.trim() || null, comp_id: D.comp_id || null, steps: D.steps };
+    D.dirty = false; S.quietUntil = Date.now() + 2500;
+    try {
+      if (D.id) { const r = ok(await sb.from("ph_strats").update(row).eq("id", D.id).select("updated_at").single()); D.stamp = r.updated_at; }
+      else {
+        const r = ok(await sb.from("ph_strats").insert(row).select("id,updated_at").single());
+        D.id = r.id; D.key = r.id; D.stamp = r.updated_at;
+        if (location.hash.startsWith("#/strat/new")) { history.replaceState(null, "", `#/strat/${r.id}`); S.lastHash = `#/strat/${r.id}`; }
+      }
+      D.status = D.dirty ? "saving" : "saved";
+    } catch (err) { D.dirty = true; D.status = "error"; toast(friendlyError(err), true); }
+    setStatus();
+  };
+  S.editFlush = flush;
+  const setStatus = () => {
+    const s = $("#cstatus", el); if (!s) return;
+    s.className = `save-dot ${D.status}`;
+    s.innerHTML = D.status === "saved" ? icon("check") : D.status === "error" ? icon("x") : "";
+  };
+
+  // --- objets ---
+  const agentList = () => {
+    const c = comp();
+    const fromComp = c ? (c.slots || []).filter((x) => x.agent).map((x) => ({ name: x.agent, member: x.member })) : [];
+    const rest = allAgents(A).filter((a) => !fromComp.some((f) => f.name === a.name)).map((a) => ({ name: a.name }));
+    return { fromComp, rest };
+  };
+  const center = () => { const v = D.view; const r = board()?.getBoundingClientRect(); const w = r ? 1000 / v.s : 1000; return { x: Math.round(v.x + w / 2), y: Math.round(v.y + w / 2) }; };
+  const addObj = (o) => change(() => { const c = center(); o.id = uid(); o.x ??= c.x + (Math.random() * 40 - 20); o.y ??= c.y + (Math.random() * 40 - 20); step().objs.push(o); D.sel = o.id; D.tool = "move"; });
+  const selObj = () => step().objs.find((o) => o.id === D.sel);
+
+  const objSVG = (o) => {
+    const sel = o.id === D.sel ? "sel" : "";
+    if (o.t === "agent") {
+      const a = agentOf(A, o.agent), m = o.member ? member(o.member) : null;
+      return `<g class="ob agent ${o.foe ? "foe" : ""} ${sel}" data-ob="${o.id}" transform="translate(${o.x} ${o.y})">
+        <circle r="25" class="ring"/>${a.icon ? `<image href="${esc(a.icon)}" x="-22" y="-22" width="44" height="44" clip-path="url(#clipAg)"/>` : ""}
+        ${m ? `<text y="44" class="lbl">${esc(m.display_name)}</text>` : ""}</g>`;
+    }
+    if (o.t === "ability") {
+      const z = o.size, p = PPM(), col = o.foe ? "#e79a9a" : (agentOf(A, o.agent).color || "#f4f4f4");
+      let shape = "";
+      if (z?.k === "circle") shape = `<circle r="${(z.r * p).toFixed(1)}" class="area" style="--c:${col}"/>`;
+      if (z?.k === "rect") shape = `<rect x="0" y="${(-z.w * p / 2).toFixed(1)}" width="${(z.len * p).toFixed(1)}" height="${(z.w * p).toFixed(1)}" rx="4" class="area" style="--c:${col}" transform="rotate(${o.rot || 0})"/>`;
+      if (z?.k === "line") shape = `<line x1="0" y1="0" x2="${(z.len * p).toFixed(1)}" y2="0" class="wall" style="--c:${col}" transform="rotate(${o.rot || 0})"/>`;
+      const handle = sel && z && z.k !== "circle" ? `<circle class="rot-h" data-rot="${o.id}" r="13" cx="${(z.len * p * Math.cos((o.rot || 0) * Math.PI / 180)).toFixed(1)}" cy="${(z.len * p * Math.sin((o.rot || 0) * Math.PI / 180)).toFixed(1)}"/>` : "";
+      return `<g class="ob ability ${sel}" data-ob="${o.id}" transform="translate(${o.x} ${o.y})">${shape}
+        <circle r="15" class="ab-bg"/><image href="${esc(o.icon)}" x="-11" y="-11" width="22" height="22"/>${handle}</g>`;
+    }
+    if (o.t === "draw") {
+      const d = o.pts.map((pt, i) => `${i ? "L" : "M"}${pt[0]} ${pt[1]}`).join("");
+      return `<g class="ob draw ${sel}" data-ob="${o.id}"><path d="${d}" class="hit"/><path d="${d}" class="stroke" style="--c:${o.color}" ${o.arrow ? 'marker-end="url(#arr)"' : ""}/></g>`;
+    }
+    if (o.t === "text") return `<g class="ob txt ${sel}" data-ob="${o.id}" transform="translate(${o.x} ${o.y})"><text class="note" style="--c:${o.color}">${esc(o.text)}</text></g>`;
+    return "";
+  };
+
+  const boardHTML = () => {
+    const mm = MM(), v = D.view, w = 1000 / v.s;
+    const sideTop = D.side === "def";
+    return `<svg id="board" viewBox="${v.x} ${v.y} ${w} ${w}" class="tool-${D.tool}">
+      <defs><clipPath id="clipAg"><circle r="22"/></clipPath>
+        <marker id="arr" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="context-stroke"/></marker></defs>
+      <rect x="-2000" y="-2000" width="5000" height="5000" fill="transparent" class="bg-hit"/>
+      ${mm.minimap ? `<image href="${esc(mm.minimap)}" x="0" y="0" width="1000" height="1000" class="mini"/>` : `<text x="500" y="500" class="lbl">Minimap indisponible</text>`}
+      ${D.callouts ? `<g class="callouts">${(mm.callouts || []).map((c) => `<text x="${c.u}" y="${c.v}">${esc(c.n)}</text>`).join("")}</g>` : ""}
+      <g id="objs">${step().objs.map(objSVG).join("")}</g>
+      <g id="live"></g>
+    </svg>
+    <div class="scale-bar"><i style="width:${Math.round(10 * PPM() * v.s * (board()?.clientWidth || 360) / 1000)}px"></i><span>10 m</span></div>`;
+  };
+
+  const panelHTML = () => {
+    const o = selObj();
+    if (o) {
+      const z = o.size;
+      return `<div class="pn-title">${o.t === "agent" ? agentIcon(A, o.agent, "xs") : o.icon ? `<img class="agent-ic xs" src="${esc(o.icon)}" alt="">` : ""}
+          <b class="ellipsis grow">${esc(o.t === "agent" ? o.agent : o.t === "ability" ? o.ab : o.t === "text" ? o.text : "Trait")}</b>
+          <button class="btn icon ghost sm" id="desel" title="Fermer">${icon("x")}</button></div>
+        ${o.t === "agent" ? `<div class="row" style="gap:8px;flex-wrap:wrap">
+            <div class="seg sm"><button data-foe="0" class="${!o.foe ? "on" : ""}">Allié</button><button data-foe="1" class="${o.foe ? "on" : ""}">Ennemi</button></div>
+            <select class="input sm" id="omember"><option value="">Joueur —</option>${compPlayers().map((m) => `<option value="${m.id}" ${o.member === m.id ? "selected" : ""}>${esc(m.display_name)}</option>`).join("")}</select></div>` : ""}
+        ${o.t === "ability" ? `<div class="seg sm" style="margin-bottom:10px"><button data-k="" class="${!z ? "on" : ""}">Icône</button><button data-k="circle" class="${z?.k === "circle" ? "on" : ""}">Zone</button><button data-k="line" class="${z?.k === "line" ? "on" : ""}">Mur</button><button data-k="rect" class="${z?.k === "rect" ? "on" : ""}">Couloir</button></div>
+          ${z ? `<div class="size-rows">
+            ${z.k === "circle" ? `<label class="size-row"><span>Rayon</span><input type="range" min="1" max="40" step="0.25" value="${z.r}" data-sz="r"><b>${z.r} m</b></label>` : `<label class="size-row"><span>Longueur</span><input type="range" min="2" max="80" step="0.5" value="${z.len}" data-sz="len"><b>${z.len} m</b></label>`}
+            ${z.k === "rect" ? `<label class="size-row"><span>Largeur</span><input type="range" min="1" max="20" step="0.25" value="${z.w}" data-sz="w"><b>${z.w} m</b></label>` : ""}
+            ${z.est ? '<div class="tiny dim">≈ taille estimée</div>' : ""}</div>` : ""}` : ""}
+        ${o.t === "draw" || o.t === "text" ? `<div class="colors">${DRAW_COLORS.map((c) => `<button class="col ${o.color === c ? "on" : ""}" data-ocol="${c}" style="--c:${c}"></button>`).join("")}</div>` : ""}
+        <div class="row" style="gap:8px;margin-top:12px">
+          <button class="btn sm" id="odup">${icon("copy")} Dupliquer</button>
+          <button class="btn sm danger" id="odel">${icon("trash")} Supprimer</button></div>`;
+    }
+    if (D.tool === "agent") {
+      const { fromComp, rest } = agentList();
+      const tile = (a) => `<button class="ap" data-put="${esc(a.name)}" ${a.member ? `data-mem="${a.member}"` : ""}>${agentIcon(A, a.name)}<span class="ellipsis">${a.member ? esc(member(a.member)?.display_name || a.name) : esc(a.name)}</span></button>`;
+      return `<div class="row between" style="margin-bottom:10px"><div class="seg sm"><button data-foeT="0" class="${!D.foe ? "on" : ""}">Allié</button><button data-foeT="1" class="${D.foe ? "on" : ""}">Ennemi</button></div></div>
+        ${fromComp.length ? `<div class="section-label" style="margin-top:0">Compo</div><div class="agent-pick">${fromComp.map(tile).join("")}</div><div class="section-label">Autres</div>` : ""}
+        <div class="agent-pick">${rest.map(tile).join("")}</div>`;
+    }
+    if (D.tool === "ability") {
+      const { fromComp } = agentList();
+      const names = fromComp.length ? fromComp.map((f) => f.name) : allAgents(A).map((a) => a.name);
+      const cur = D.abAgent && agentOf(A, D.abAgent).name ? D.abAgent : names[0];
+      const ag = agentOf(A, cur);
+      const abs = [...(ag.abilities || [])].sort((a, b) => SLOT_ORDER.indexOf(a.slot) - SLOT_ORDER.indexOf(b.slot));
+      return `<div class="ab-agents">${(fromComp.length ? names : allAgents(A).map((a) => a.name)).map((n) => `<button class="ab-ag ${n === cur ? "on" : ""}" data-abag="${esc(n)}">${agentIcon(A, n, "xs")}</button>`).join("")}</div>
+        <div class="ab-list">${abs.map((b) => { const z = abilitySize(b.name); return `<button class="ab-item" data-ab="${esc(b.name)}" data-abic="${esc(b.icon)}" data-abagent="${esc(cur)}">
+          <img src="${esc(b.icon)}" alt=""><span class="key">${SLOT_KEY[b.slot] || ""}</span><span class="ellipsis grow">${esc(b.name)}</span>
+          ${z ? `<small>${z.k === "circle" ? `${z.r} m` : z.k === "rect" ? `${z.len}×${z.w} m` : `${z.len} m`}</small>` : ""}</button>`; }).join("")}</div>`;
+    }
+    if (D.tool === "draw") return `<div class="row" style="gap:10px;flex-wrap:wrap"><div class="colors">${DRAW_COLORS.map((c) => `<button class="col ${D.color === c ? "on" : ""}" data-col="${c}" style="--c:${c}"></button>`).join("")}</div>
+        <div class="seg sm"><button data-arrow="1" class="${D.arrow ? "on" : ""}">Flèche</button><button data-arrow="0" class="${!D.arrow ? "on" : ""}">Trait</button></div></div>`;
+    if (D.tool === "text") return `<div class="row" style="gap:8px"><input class="input" id="ttext" maxlength="40" placeholder="Texte"><button class="btn primary" id="tadd">Ajouter</button></div>`;
+    return `<div class="muted small">Touche un élément pour le régler, glisse pour le déplacer.</div>`;
+  };
+
+  const TOOLS = [["move", "hand", "Déplacer"], ["agent", "user", "Agent"], ["ability", "spark", "Utils"], ["draw", "pen", "Dessin"], ["text", "type", "Texte"]];
+  const paint = () => {
+    const c = comp();
+    el.innerHTML = `
+      <div class="ce-bar">
+        <a class="btn icon ghost" href="#/strats" aria-label="Strats">${icon("back")}</a>
+        <button class="map-chip" id="smap" ${mapBg(A, D.map)}><b>${D.map}</b>${icon("chevron")}</button>
+        <div class="seg sm side-seg"><button data-side="atk" class="${D.side === "atk" ? "on" : ""}">ATK</button><button data-side="def" class="${D.side === "def" ? "on" : ""}">DEF</button></div>
+        <span class="grow"></span>
+        <span id="cstatus" class="save-dot"></span>
+        <button class="btn icon ghost" id="undo" ${D.undo.length ? "" : "disabled"} title="Annuler (Ctrl+Z)">${icon("undo")}</button>
+        <button class="btn icon ghost" id="redo" ${D.redo.length ? "" : "disabled"} title="Rétablir">${icon("redo")}</button>
+        <button class="btn icon ghost" id="more" title="Plus">${icon("dots")}</button>
+      </div>
+      <input class="ce-name" id="stitle" maxlength="80" value="${esc(D.title)}" placeholder="Nom de la strat">
+      <div class="steps">${D.steps.map((s, i) => `<button class="step ${i === D.step ? "on" : ""}" data-step="${i}"><i>${i + 1}</i>${esc(s.name)}</button>`).join("")}
+        <button class="step add" id="addStep" title="Nouvelle étape">${icon("plus")}</button></div>
+      <div class="sb-layout">
+        <div class="board-wrap">
+          <div class="board-box" id="boardBox">${boardHTML()}</div>
+          <div class="board-ctl">
+            <button class="btn icon sm" id="zin" title="Zoom +">${icon("plus")}</button>
+            <button class="btn icon sm" id="zout" title="Zoom −">${icon("minus")}</button>
+            <button class="btn icon sm" id="zfit" title="Recentrer">${icon("fit")}</button>
+            <button class="btn icon sm ${D.callouts ? "on" : ""}" id="tcall" title="Noms des zones">${icon("type")}</button>
+          </div>
+        </div>
+        <div class="sb-side">
+          <div class="toolbar">${TOOLS.map(([k, ic, l]) => `<button class="tl-btn ${D.tool === k && !D.sel ? "on" : ""}" data-tool="${k}" title="${l}">${icon(ic)}<span>${l}</span></button>`).join("")}</div>
+          <div class="card panel" id="panel">${panelHTML()}</div>
+          <div class="card">
+            <label class="field">Compo<select class="input" id="scomp"><option value="">—</option>${comps.filter((x) => x.map === D.map).map((x) => `<option value="${x.id}" ${x.id === D.comp_id ? "selected" : ""}>${esc(x.name || x.map)}</option>`).join("")}</select></label>
+            ${c ? `<div style="margin-top:10px">${compMiniHTML(c, A)}</div>` : ""}
+            <label class="field" style="margin-top:12px">Notes · ${esc(step().name)}<textarea class="input" id="snotes" maxlength="1000" placeholder="Timing, calls, qui fait quoi…">${esc(step().note || "")}</textarea></label>
+          </div>
+        </div>
+      </div>`;
+    setStatus();
+    bindTop(); bindPanel(); bindBoard();
+  };
+  const board = () => $("#board", el);
+  const drawBoard = () => { const b = $("#boardBox", el); if (!b) return paint(); b.innerHTML = boardHTML(); bindBoard(); $("#panel", el).innerHTML = panelHTML(); bindPanel(); syncTools(); };
+  const syncTools = () => $$("[data-tool]", el).forEach((b) => b.classList.toggle("on", b.dataset.tool === D.tool && !D.sel));
+
+  function bindTop() {
+    $("#smap", el).onclick = () => openMapSheet(D.map, null, (m) => { if (m && m !== D.map) change(() => { D.map = m; D.comp_id = null; D.view = { x: 0, y: 0, s: 1 }; }); });
+    $$("[data-side]", el).forEach((b) => b.onclick = () => { if (D.side !== b.dataset.side) change(() => { D.side = b.dataset.side; }); });
+    $("#stitle", el).oninput = (ev) => { if (!D.typing) { D.undo.push(snap()); D.redo = []; D.typing = true; } D.title = ev.target.value; save(); };
+    $("#stitle", el).onblur = () => { D.typing = false; };
+    $("#snotes", el).oninput = (ev) => { if (!D.typing) { D.undo.push(snap()); D.redo = []; D.typing = true; } step().note = ev.target.value; save(); };
+    $("#snotes", el).onblur = () => { D.typing = false; };
+    $("#scomp", el).onchange = (ev) => change(() => { D.comp_id = ev.target.value || null; });
+    $("#undo", el).onclick = undo; $("#redo", el).onclick = redo;
+    $$("[data-step]", el).forEach((b) => {
+      b.onclick = () => { const i = +b.dataset.step; if (i === D.step) return stepMenu(i); D.step = i; D.sel = null; paint(); };
+    });
+    $("#addStep", el).onclick = () => change(() => {
+      const cur = step();
+      D.steps.splice(D.step + 1, 0, { id: uid(), name: ["Setup", "Exec", "Post-plant", "Retake"][D.steps.length] || `Étape ${D.steps.length + 1}`, objs: JSON.parse(JSON.stringify(cur.objs)).map((o) => ({ ...o, id: uid() })) });
+      D.step++; D.sel = null;
+    });
+    $$("[data-tool]", el).forEach((b) => b.onclick = () => { haptic(8); D.tool = b.dataset.tool; D.sel = null; drawBoard(); });
+    const zoom = (f) => { const v = D.view, c = 1000 / v.s / 2, cx = v.x + c, cy = v.y + c; v.s = Math.min(6, Math.max(1, v.s * f)); const n = 1000 / v.s / 2; v.x = cx - n; v.y = cy - n; clampView(); drawBoard(); };
+    $("#zin", el).onclick = () => zoom(1.4); $("#zout", el).onclick = () => zoom(1 / 1.4);
+    $("#zfit", el).onclick = () => { D.view = { x: 0, y: 0, s: 1 }; drawBoard(); };
+    $("#tcall", el).onclick = (ev) => { D.callouts = !D.callouts; ev.currentTarget.classList.toggle("on", D.callouts); drawBoard(); };
+    $("#more", el).onclick = () => openModal(D.title || "Strat", `<div class="pp-list">
+      ${D.id ? `<button class="pp" id="mdup">${icon("copy")}<span class="grow">Dupliquer la strat</span></button>` : ""}
+      <button class="pp" id="mclear">${icon("refresh")}<span class="grow">Vider l'étape</span></button>
+      ${D.id ? `<button class="pp danger" id="mdel">${icon("trash")}<span class="grow">Supprimer la strat</span></button>` : ""}</div>`, (box, close) => {
+      $("#mclear", box).onclick = () => { close(); change(() => { step().objs = []; D.sel = null; }); };
+      $("#mdup", box)?.addEventListener("click", () => act(async () => {
+        await flush();
+        const n = ok(await sb.from("ph_strats").insert({ map: D.map, side: D.side, title: `${D.title || "Strat"} (copie)`.slice(0, 80), notes: D.notes || null, comp_id: D.comp_id, steps: D.steps }).select("id").single());
+        close(); S.stratDraft = null; location.hash = `#/strat/${n.id}`;
+      }, "Strat dupliquée"));
+      $("#mdel", box)?.addEventListener("click", () => { close(); confirmModal("Supprimer cette strat ?", D.title || D.map, "Supprimer", async () => {
+        clearTimeout(timer); D.dirty = false; S.editFlush = null;
+        ok(await sb.from("ph_strats").delete().eq("id", D.id));
+        S.stratDraft = null; toast("Strat supprimée"); location.hash = "#/strats";
+      }); });
+    });
+  }
+
+  function stepMenu(i) {
+    const s = D.steps[i];
+    openModal(`Étape ${i + 1}`, `<label class="field">Nom<input class="input" id="sname" maxlength="24" value="${esc(s.name)}"></label>
+      <div class="pp-list" style="margin-top:12px">
+        ${i > 0 ? `<button class="pp" id="sleft">${icon("back")}<span class="grow">Avancer</span></button>` : ""}
+        ${D.steps.length > 1 ? `<button class="pp danger" id="sdel">${icon("trash")}<span class="grow">Supprimer l'étape</span></button>` : ""}
+      </div><button class="btn primary block" id="sok" style="margin-top:12px">OK</button>`, (box, close) => {
+      $("#sok", box).onclick = () => { const v = $("#sname", box).value.trim(); close(); if (v && v !== s.name) change(() => { s.name = v; }); };
+      $("#sleft", box)?.addEventListener("click", () => { close(); change(() => { D.steps.splice(i - 1, 0, D.steps.splice(i, 1)[0]); D.step = i - 1; }); });
+      $("#sdel", box)?.addEventListener("click", () => { close(); change(() => { D.steps.splice(i, 1); D.step = Math.max(0, i - 1); D.sel = null; }); });
+    });
+  }
+
+  function bindPanel() {
+    const P = $("#panel", el); if (!P) return;
+    const o = selObj();
+    $("#desel", P)?.addEventListener("click", () => { D.sel = null; drawBoard(); });
+    $("#odel", P)?.addEventListener("click", () => change(() => { step().objs = step().objs.filter((x) => x.id !== D.sel); D.sel = null; }, { light: true }));
+    $("#odup", P)?.addEventListener("click", () => change(() => { const c = JSON.parse(JSON.stringify(o)); c.id = uid(); if (c.pts) c.pts = c.pts.map(([x, y]) => [x + 20, y + 20]); else { c.x += 20; c.y += 20; } step().objs.push(c); D.sel = c.id; }, { light: true }));
+    $$("[data-foe]", P).forEach((b) => b.onclick = () => change(() => { o.foe = b.dataset.foe === "1"; }, { light: true }));
+    $("#omember", P)?.addEventListener("change", (ev) => change(() => { o.member = ev.target.value || null; }, { light: true }));
+    $$("[data-k]", P).forEach((b) => b.onclick = () => change(() => {
+      const k = b.dataset.k;
+      if (!k) { o.size = null; return; }
+      const base = abilitySize(o.ab);
+      o.size = base && base.k === k ? base : k === "circle" ? { k, r: 4, est: true } : k === "line" ? { k, len: 10, est: true } : { k, len: 15, w: 4, est: true };
+    }, { light: true }));
+    $$("[data-sz]", P).forEach((r) => {
+      r.oninput = () => { if (!D.typing) { D.undo.push(snap()); D.redo = []; D.typing = true; } o.size[r.dataset.sz] = +r.value; r.nextElementSibling.textContent = `${r.value} m`; const g = $(`[data-ob="${o.id}"]`, el); if (g) g.outerHTML = objSVG(o); save(); };
+      r.onchange = () => { D.typing = false; };
+    });
+    $$("[data-ocol]", P).forEach((b) => b.onclick = () => change(() => { o.color = b.dataset.ocol; }, { light: true }));
+    $$("[data-foeT]", P).forEach((b) => b.onclick = () => { D.foe = b.dataset.foet === "1"; $$("[data-foeT]", P).forEach((x) => x.classList.toggle("on", x === b)); });
+    $$("[data-put]", P).forEach((b) => b.onclick = () => { haptic(10); addObj({ t: "agent", agent: b.dataset.put, member: b.dataset.mem || null, foe: D.foe }); });
+    $$("[data-abag]", P).forEach((b) => b.onclick = () => { D.abAgent = b.dataset.abag; P.innerHTML = panelHTML(); bindPanel(); });
+    $$("[data-ab]", P).forEach((b) => b.onclick = () => { haptic(10); addObj({ t: "ability", agent: b.dataset.abagent, ab: b.dataset.ab, icon: b.dataset.abic, size: abilitySize(b.dataset.ab), rot: 0 }); });
+    $$("[data-col]", P).forEach((b) => b.onclick = () => { D.color = b.dataset.col; $$("[data-col]", P).forEach((x) => x.classList.toggle("on", x === b)); });
+    $$("[data-arrow]", P).forEach((b) => b.onclick = () => { D.arrow = b.dataset.arrow === "1"; $$("[data-arrow]", P).forEach((x) => x.classList.toggle("on", x === b)); });
+    const tadd = () => { const v = $("#ttext", P).value.trim(); if (v) addObj({ t: "text", text: v, color: D.color }); };
+    $("#tadd", P)?.addEventListener("click", tadd);
+    $("#ttext", P)?.addEventListener("keydown", (e) => { if (e.key === "Enter") tadd(); });
+  }
+
+  const clampView = () => { const v = D.view, w = 1000 / v.s, m = w * 0.3; v.x = Math.min(1000 - w + m, Math.max(-m, v.x)); v.y = Math.min(1000 - w + m, Math.max(-m, v.y)); if (v.s <= 1) { v.x = 0; v.y = 0; } };
+  const toSvg = (e) => { const b = board(), r = b.getBoundingClientRect(), v = D.view, w = 1000 / v.s; return { x: v.x + (e.clientX - r.left) / r.width * w, y: v.y + (e.clientY - r.top) / r.height * w }; };
+
+  // Plateau : déplacer, dessiner, zoomer (molette / pincer), faire glisser la vue
+  function bindBoard() {
+    const b = board(); if (!b) return;
+    const pts = new Map();
+    let mode = null, target = null, start = null, orig = null, moved = false, path = null, pinch = null;
+    b.onpointerdown = (e) => {
+      b.setPointerCapture(e.pointerId);
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pts.size === 2) { // pincer
+        const [p1, p2] = [...pts.values()];
+        pinch = { d: Math.hypot(p1.x - p2.x, p1.y - p2.y), s: D.view.s, view: { ...D.view }, mid: toSvg({ clientX: (p1.x + p2.x) / 2, clientY: (p1.y + p2.y) / 2 }) };
+        if (mode === "draw") { $("#live", b).innerHTML = ""; path = null; }
+        mode = "pinch"; return;
+      }
+      const p = toSvg(e); start = { p, cx: e.clientX, cy: e.clientY }; moved = false;
+      const rot = e.target.closest("[data-rot]");
+      const g = e.target.closest("[data-ob]");
+      if (rot) { mode = "rotate"; target = selObj(); D.undo.push(snap()); D.redo = []; return; }
+      if (D.tool === "draw") { mode = "draw"; path = [[Math.round(p.x), Math.round(p.y)]]; return; }
+      if (g) { mode = "move"; target = step().objs.find((o) => o.id === g.dataset.ob); orig = target.pts ? target.pts.map((q) => [...q]) : { x: target.x, y: target.y }; return; }
+      mode = "pan"; orig = { ...D.view };
+    };
+    b.onpointermove = (e) => {
+      if (!pts.has(e.pointerId)) return;
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (mode === "pinch" && pts.size === 2) {
+        const [p1, p2] = [...pts.values()], d = Math.hypot(p1.x - p2.x, p1.y - p2.y);
+        const v = D.view; v.s = Math.min(6, Math.max(1, pinch.s * d / pinch.d));
+        const r = b.getBoundingClientRect(), w = 1000 / v.s, mx = ((p1.x + p2.x) / 2 - r.left) / r.width, my = ((p1.y + p2.y) / 2 - r.top) / r.height;
+        v.x = pinch.mid.x - mx * w; v.y = pinch.mid.y - my * w; clampView(); applyView(); return;
+      }
+      if (!mode || mode === "pinch") return;
+      if (Math.hypot(e.clientX - start.cx, e.clientY - start.cy) > 4) moved = true;
+      const p = toSvg(e);
+      if (mode === "draw") {
+        const last = path[path.length - 1];
+        if (Math.hypot(p.x - last[0], p.y - last[1]) > 6 / D.view.s) path.push([Math.round(p.x), Math.round(p.y)]);
+        $("#live", b).innerHTML = `<path d="${path.map((q, i) => `${i ? "L" : "M"}${q[0]} ${q[1]}`).join("")}" class="stroke" style="--c:${D.color}" ${D.arrow ? 'marker-end="url(#arr)"' : ""}/>`;
+        return;
+      }
+      if (mode === "move" && moved) {
+        const dx = p.x - start.p.x, dy = p.y - start.p.y;
+        if (target.pts) target.pts = orig.map(([x, y]) => [Math.round(x + dx), Math.round(y + dy)]);
+        else { target.x = Math.round(orig.x + dx); target.y = Math.round(orig.y + dy); }
+        const g = $(`[data-ob="${target.id}"]`, b); if (g) g.outerHTML = objSVG(target);
+        return;
+      }
+      if (mode === "rotate") {
+        target.rot = Math.round(Math.atan2(p.y - target.y, p.x - target.x) * 180 / Math.PI);
+        const g = $(`[data-ob="${target.id}"]`, b); if (g) g.outerHTML = objSVG(target);
+        return;
+      }
+      if (mode === "pan" && moved) {
+        const r = b.getBoundingClientRect(), w = 1000 / D.view.s;
+        D.view.x = orig.x - (e.clientX - start.cx) / r.width * w; D.view.y = orig.y - (e.clientY - start.cy) / r.height * w;
+        clampView(); applyView();
+      }
+    };
+    const end = (e) => {
+      pts.delete(e.pointerId);
+      if (mode === "pinch") { if (pts.size === 0) mode = null; return; }
+      const m = mode; mode = null;
+      if (m === "draw") {
+        $("#live", b).innerHTML = "";
+        if (path && path.length > 1) { const pp = simplify(path); change(() => { step().objs.push({ id: uid(), t: "draw", pts: pp, color: D.color, arrow: D.arrow }); }, { light: true }); }
+        path = null; return;
+      }
+      if (m === "move") {
+        if (moved) { const after = JSON.stringify(target), now = target.pts ? target.pts : { x: target.x, y: target.y };
+          if (target.pts) target.pts = orig; else Object.assign(target, orig);
+          change(() => { if (target.pts) target.pts = now; else Object.assign(target, now); D.sel = target.id; }, { light: true }); void after; }
+        else { D.sel = D.sel === target.id ? null : target.id; drawBoard(); }
+        return;
+      }
+      if (m === "rotate") { save(); drawBoard(); return; }
+      if (m === "pan" && !moved && D.sel) { D.sel = null; drawBoard(); }
+    };
+    b.onpointerup = end; b.onpointercancel = end;
+    b.onwheel = (e) => {
+      e.preventDefault();
+      const p = toSvg(e), v = D.view, f = Math.exp(-e.deltaY * 0.0015);
+      const ns = Math.min(6, Math.max(1, v.s * f)), r = b.getBoundingClientRect(), w = 1000 / ns;
+      v.s = ns; v.x = p.x - (e.clientX - r.left) / r.width * w; v.y = p.y - (e.clientY - r.top) / r.height * w; clampView(); applyView();
+    };
+  }
+  const applyView = () => {
+    const b = board(); if (!b) return; const v = D.view, w = 1000 / v.s;
+    b.setAttribute("viewBox", `${v.x} ${v.y} ${w} ${w}`);
+    const sb2 = $(".scale-bar i", el); if (sb2) sb2.style.width = `${Math.round(10 * PPM() * v.s * b.clientWidth / 1000)}px`;
+  };
+  // Lissage léger des traits (moins de points)
+  const simplify = (p) => p.filter((q, i) => i === 0 || i === p.length - 1 || i % 2 === 0);
+
+  const undo = () => { if (!D.undo.length) return; D.redo.push(snap()); restore(D.undo.pop()); D.typing = false; save(); paint(); };
+  const redo = () => { if (!D.redo.length) return; D.undo.push(snap()); restore(D.redo.pop()); D.typing = false; save(); paint(); };
+  S.stratKeys && document.removeEventListener("keydown", S.stratKeys);
+  S.stratKeys = (e) => {
+    if (!location.hash.startsWith("#/strat/") || $(".modal-bg")) return;
+    const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName);
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !typing) { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y" && !typing) { e.preventDefault(); redo(); return; }
+    if (typing) return;
+    if ((e.key === "Delete" || e.key === "Backspace") && D.sel) change(() => { step().objs = step().objs.filter((x) => x.id !== D.sel); D.sel = null; }, { light: true });
+    if (e.key === "Escape" && D.sel) { D.sel = null; drawBoard(); }
+    const t = { v: "move", a: "agent", c: "ability", d: "draw", t: "text" }[e.key.toLowerCase()];
+    if (t && !e.ctrlKey && !e.metaKey) { D.tool = t; D.sel = null; drawBoard(); }
+  };
+  document.addEventListener("keydown", S.stratKeys);
   paint();
 }
 
