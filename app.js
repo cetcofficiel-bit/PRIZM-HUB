@@ -12,7 +12,7 @@ const sb = createClient(SUPABASE_URL, SUPABASE_KEY, {
 // ---------- État global ----------
 const S = {
   session: null, me: null, members: [], startedFor: null,
-  planTab: "avenir", dispoView: "moi", statsMember: null, statsMode: "classe", weekOffset: 0,
+  planTab: "avenir", dispoView: "moi", statsMember: null, statsMode: "ranked", weekOffset: 0,
   installPrompt: null, timers: [], lastRender: 0,
 };
 
@@ -198,7 +198,7 @@ function initSpotlight() {
 // Glisser à gauche / à droite pour changer d'onglet (mobile)
 function initSwipeTabs() {
   let sx = 0, sy = 0, st = 0, ok = false;
-  const blocked = (t) => t.closest?.(".chips, .avail-wrap, .table-wrap, .hour-grid, .modal-bg, input, textarea, select, .seg, .map-grid, .countdown");
+  const blocked = (t) => document.body.classList.contains("fs-edit") || /^#\/(compo|strat)\//.test(location.hash) || t.closest?.(".chips, .avail-wrap, .table-wrap, .hour-grid, .modal-bg, input, textarea, select, .seg, .map-grid, .countdown, .sbx, .slots, .agent-pick, .dgrid, .strat-filter, .steps");
   document.addEventListener("touchstart", (e) => {
     if (e.touches.length !== 1 || !S.me) { ok = false; return; }
     const t = e.touches[0];
@@ -227,11 +227,16 @@ function initPullToRefresh() {
   ind.innerHTML = icon("refresh");
   document.body.appendChild(ind);
   let y0 = null, dy = 0;
+  let x0 = 0;
+  const innerScrolled = (t) => { for (let n = t; n && n !== document.body; n = n.parentElement) { if (n.scrollTop > 0) return true; } return false; };
   document.addEventListener("touchstart", (e) => {
-    y0 = window.scrollY <= 0 && S.me && !$(".modal-bg") ? e.touches[0].clientY : null; dy = 0;
+    const t = e.target;
+    const okZone = window.scrollY <= 0 && S.me && !$(".modal-bg") && !document.body.classList.contains("fs-edit") && !t.closest?.(".sbx, .modal, input, textarea, select") && !innerScrolled(t);
+    y0 = okZone ? e.touches[0].clientY : null; x0 = e.touches[0].clientX; dy = 0;
   }, { passive: true });
   document.addEventListener("touchmove", (e) => {
     if (y0 == null) return;
+    if (window.scrollY > 0 || Math.abs(e.touches[0].clientX - x0) > Math.abs(e.touches[0].clientY - y0)) { y0 = null; ind.style.transform = ""; ind.style.opacity = "0"; return; }
     dy = Math.max(0, e.touches[0].clientY - y0);
     if (dy <= 0) return;
     const p = Math.min(1, dy / 110);
@@ -477,7 +482,7 @@ const ROUTES = [
   [/^#\/progres(?:\/(stats|routine|retours))?$/, (el, m) => pageProgres(el, m[1] || "stats")],
   [/^#\/equipe$/, (el) => pageEquipe(el)],
   [/^#\/(?:compos|strats)$/, (el) => pageStratsHome(el)],
-  [/^#\/strats\/(\w+)(\?compos)?$/, (el, m) => pageMapHub(el, m[1], m[2] ? "compos" : "strats")],
+  [/^#\/strats\/(\w+)(\?compos)?$/, (el, m) => pageStratsHome(el, m[1], m[2] ? "compos" : "strats")],
   [/^#\/strat\/(new|[\w-]+)(?:\?map=(\w+))?$/, (el, m) => pageStratEdit(el, m[1], m[2])],
   [/^#\/compo\/(new|[\w-]+)(?:\?map=(\w+))?$/, (el, m) => pageCompoEdit(el, m[1], m[2])],
 ];
@@ -1001,8 +1006,23 @@ function openEventForm(e = null, pre = {}) {
 // ============================================================
 //  DISPOS
 // ============================================================
+// Les 7 prochains jours à partir d'aujourd'hui (les jours passés ne s'affichent pas)
+const next7 = () => Array.from({ length: 7 }, (_, i) => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() + i); return d; });
+const dayTitle = (d, i) => (i === 0 ? "Aujourd'hui" : i === 1 ? "Demain" : cap(DAYS_LONG[wdIdx(d)]));
+const daySub = (d) => `${DAYS[wdIdx(d)].toLowerCase()}. ${d.getDate()} ${MONTHS_SHORT[d.getMonth()]}`;
+const MONTHS_SHORT = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
+const HOUR_GROUPS = [["Journée", 0, 8], ["Soir", 8, 14], ["Nuit", 14, 16]]; // index dans HOURS
+const absentOn = (abs, mid, key) => abs.some((a) => a.member_id === mid && a.start_date <= key && a.end_date >= key);
+// Heure en cours (dans HOURS) ; -1 hors de la plage 10h–02h
+const curHourIdx = () => HOURS.indexOf(new Date().getHours());
+
+function hourHead() {
+  return `<div class="dg-row dg-headrow"><span></span><span class="dg-groups">${HOUR_GROUPS.map(([l, a, b]) => `<span style="grid-column:${a + 1} / ${b + 1}">${l}</span>`).join("")}</span></div>
+    <div class="dg-row dg-headrow"><span></span><span class="dg-hours">${HOURS.map((h, i) => `<span class="${i === 8 || i === 14 ? "sep" : ""}">${pad(h)}</span>`).join("")}</span></div>`;
+}
+
 async function pageDispos(el) {
-  const [rows, absAll] = await Promise.all([sb.from("ph_availability").select("*").then(ok), fetchAbsences()]);
+  const [rows, absAll] = await Promise.all([sb.from("ph_availability").select("member_id,weekday,hour").then(ok), fetchAbsences()]);
   const absUpcoming = (absAll || []).filter((a) => a.end_date >= todayKey());
   const myAbs = absUpcoming.filter((a) => a.member_id === S.me.id);
   const byMember = new Map();
@@ -1014,62 +1034,59 @@ async function pageDispos(el) {
   const mine = daysOf(S.me.id);
   const tit = titulaires();
   const n = tit.length;
-  const today = wdIdx(new Date());
   const noFill = S.members.filter((m) => m.status !== "staff" && !daysOf(m.id).some((d) => d.size));
+  const days = next7();
+  const nowI = curHourIdx();
 
-  // Titulaires dispo à une heure donnée
-  const freeAt = (w, h) => tit.filter((m) => daysOf(m.id)[w].has(h));
-  // Plages où au moins `min` titulaires sont là
-  const teamRuns = (w, min) => runs(HOURS.filter((h) => freeAt(w, h).length >= min));
+  // Titulaires dispo à une date donnée (absents exclus)
+  const freeAt = (d, h) => { const k = dayKey(d), w = wdIdx(d); return tit.filter((m) => daysOf(m.id)[w].has(h) && !absentOn(absUpcoming, m.id, k)); };
 
-  const myRows = DAYS_LONG.map((d, w) => {
+  const row = (d, i, cells, sum, attrs) => `<button class="dg-row dg-day ${i === 0 ? "today" : ""}" ${attrs}>
+      <span class="dg-name"><b class="lg">${dayTitle(d, i)}</b><b class="sm">${i === 0 ? "Auj." : i === 1 ? "Demain" : DAYS[wdIdx(d)]}</b><small>${daySub(d)}</small></span>
+      <span class="dg-cells">${cells}</span>
+      <span class="dg-sum ${sum.dim ? "dim" : ""}">${sum.txt}</span></button>`;
+
+  const myRows = days.map((d, i) => {
+    const w = wdIdx(d), k = dayKey(d), away = absentOn(myAbs, S.me.id, k);
     const r = runs(HOURS.filter((h) => mine[w].has(h)));
-    return `<button class="day-row tl-row ${w === today ? "today" : ""}" data-day="${w}">
-      <span class="day-name">${cap(d)}</span>
-      <span class="tl-wrap">${timeline(HOURS.map((h) => (mine[w].has(h) ? 1 : 0)), 1)}
-        <span class="tl-txt ${r.length ? "" : "dim"}">${r.length ? r.map(rangeLabel).join(" · ") : "Pas dispo"}</span></span>
-      ${icon("edit", "dim")}</button>`;
+    const cells = HOURS.map((h, j) => `<i class="${away ? "away" : mine[w].has(h) ? "on" : ""} ${i === 0 && j === nowI ? "now" : ""} ${j === 8 || j === 14 ? "sep" : ""}"></i>`).join("");
+    return row(d, i, cells, away ? { txt: "Absent", dim: true } : r.length ? { txt: r.map(rangeLabel).join("  ·  ") } : { txt: "Pas dispo — touche pour remplir", dim: true }, `data-day="${w}" data-label="${esc(dayTitle(d, i))}"`);
   }).join("");
 
-  const teamRows = DAYS_LONG.map((d, w) => {
-    const full = n ? teamRuns(w, n) : [];
-    const almost = n > 1 ? teamRuns(w, n - 1).filter((r) => !full.some((f) => f[0] === r[0] && f.length === r.length)) : [];
-    const txt = full.length ? full.map(rangeLabel).join(" · ") : almost.length ? `${almost.slice(0, 2).map(rangeLabel).join(" · ")} (${n - 1}/${n})` : "Aucun créneau commun";
-    return `<button class="day-row tl-row ${w === today ? "today" : ""}" data-tday="${w}">
-      <span class="day-name">${cap(d)}</span>
-      <span class="tl-wrap">${timeline(HOURS.map((h) => freeAt(w, h).length), n)}
-        <span class="tl-txt ${full.length ? "" : "dim"}">${txt}</span></span>
-      ${icon("back", "dim chev")}</button>`;
+  const teamRows = days.map((d, i) => {
+    const counts = HOURS.map((h) => freeAt(d, h).length);
+    const full = n ? runs(HOURS.filter((h, j) => counts[j] >= n)) : [];
+    const almost = n > 1 ? runs(HOURS.filter((h, j) => counts[j] === n - 1)) : [];
+    const cells = counts.map((c, j) => `<i class="${!c ? "" : c >= n ? "full" : c === n - 1 ? "almost" : "part"} ${i === 0 && j === nowI ? "now" : ""} ${j === 8 || j === 14 ? "sep" : ""}">${c ? c : ""}</i>`).join("");
+    const txt = full.length ? `Tous là ${full.map(rangeLabel).join("  ·  ")}` : almost.length ? `${n - 1}/${n} ${almost.slice(0, 2).map(rangeLabel).join("  ·  ")}` : "Aucun créneau commun";
+    return row(d, i, cells, { txt, dim: !full.length && !almost.length }, `data-tday="${i}"`);
   }).join("");
 
   el.innerHTML = `
     <div class="page-head"><h1>Dispos</h1></div>
     <div class="seg" style="margin-bottom:16px"><button data-v="moi" class="${S.dispoView === "moi" ? "on" : ""}">Moi</button><button data-v="equipe" class="${S.dispoView === "equipe" ? "on" : ""}">Équipe</button></div>
     ${S.dispoView === "moi" ? `
-      <div class="card narrow">
-        <div class="card-title"><h2>Ma semaine</h2></div>
-        <div class="tl-head"><span></span>${tlScale()}<span></span></div>
-        <div class="day-list">${myRows}</div>
+      <div class="card dgrid-card">
+        <div class="card-title"><h2>Mes 7 prochains jours</h2><span class="legend"><span><i class="lg-on"></i>Dispo</span></span></div>
+        <div class="dgrid">${hourHead()}${myRows}</div>
       </div>
       <div class="card narrow" style="margin-top:14px">
         <div class="card-title"><h2>Absences</h2><button class="btn sm" id="addAbs">${icon("plus")} Ajouter</button></div>
-        ${myAbs.length ? myAbs.map((a) => `<div class="mrow"><span class="grow">${absLabel(a)}</span><button class="btn icon ghost sm" data-delabs="${a.id}" aria-label="Supprimer">${icon("trash")}</button></div>`).join("")
-          : ""}
+        ${myAbs.length ? myAbs.map((a) => `<div class="mrow"><span class="grow">${absLabel(a)}</span><button class="btn icon ghost sm" data-delabs="${a.id}" aria-label="Supprimer">${icon("trash")}</button></div>`).join("") : ""}
       </div>` : `
-      <div class="card narrow">
-        <div class="card-title"><h2>Titulaires</h2><span class="legend"><span><i style="background:#f4f4f4"></i>${n}/${n}</span><span><i style="background:rgba(255,255,255,.35)"></i>une partie</span></span></div>
-        <div class="tl-head"><span></span>${tlScale()}<span></span></div>
-        <div class="day-list">${teamRows}</div>
+      <div class="card dgrid-card">
+        <div class="card-title"><h2>Titulaires · 7 jours</h2><span class="legend"><span><i class="lg-full"></i>${n}/${n}</span><span><i class="lg-almost"></i>${Math.max(0, n - 1)}/${n}</span><span><i class="lg-part"></i>moins</span></span></div>
+        <div class="dgrid">${hourHead()}${teamRows}</div>
         ${noFill.length ? `<div class="tiny dim" style="margin-top:12px">Pas encore rempli : ${noFill.map((m) => esc(m.display_name)).join(", ")}</div>` : ""}
       </div>
       ${absUpcoming.length ? `<div class="card narrow" style="margin-top:14px"><h2>Absences à venir</h2>
         ${absUpcoming.map((a) => `<div class="mrow">${avatar(member(a.member_id), "sm")}<span class="name" style="width:110px">${esc(member(a.member_id)?.display_name || "?")}</span><span class="grow small muted">${absLabel(a)}</span></div>`).join("")}</div>` : ""}`}`;
 
   $$("[data-v]", el).forEach((b) => b.onclick = () => { S.dispoView = b.dataset.v; route(); });
-  $$("[data-day]", el).forEach((b) => b.onclick = () => openDayEditor(+b.dataset.day, mine));
+  $$("[data-day]", el).forEach((b) => b.onclick = () => openDayEditor(+b.dataset.day, mine, b.dataset.label));
   $("#addAbs", el)?.addEventListener("click", openAbsenceForm);
   $$("[data-delabs]", el).forEach((b) => b.onclick = () => act(async () => { ok(await sb.from("ph_absences").delete().eq("id", b.dataset.delabs)); route(); }, "Absence supprimée"));
-  $$("[data-tday]", el).forEach((b) => b.onclick = () => openTeamDay(+b.dataset.tday, freeAt, n));
+  $$("[data-tday]", el).forEach((b) => b.onclick = () => { const d = days[+b.dataset.tday]; openTeamDay(d, (dd, h) => freeAt(dd, h), n, dayTitle(d, +b.dataset.tday)); });
 }
 
 function openAbsenceForm() {
@@ -1118,49 +1135,33 @@ function timeline(values, max) {
 const tlScale = () => `<span class="tl-scale"><span>10h</span><span>14h</span><span>18h</span><span>22h</span><span>02h</span></span>`;
 const slotEnd = (v) => hourLabel((HOURS[v - 1] + 1) % 24); // fin d'une plage qui s'arrête avant la case v
 
-// Éditeur d'une journée : des plages « De … à … »
-function openDayEditor(w, mine) {
-  const toRanges = (set) => runs(HOURS.filter((h) => set.has(h))).map((r) => [HOURS.indexOf(r[0]), HOURS.indexOf(r[r.length - 1]) + 1]);
-  let ranges = toRanges(mine[w]);
+// Éditeur d'une journée : on touche les heures où on est dispo
+function openDayEditor(w, mine, label) {
+  let sel = new Set(mine[w]);
   const copyTo = new Set();
-  const PRESETS = [["Pas dispo", []], ["Aprèm", [[4, 8]]], ["Soir", [[10, 14]]], ["Aprèm + soir", [[4, 14]]]];
+  const PRESETS = [["Aprèm", [14, 15, 16, 17]], ["Soir", [18, 19, 20, 21, 22, 23]], ["Aprèm + soir", [14, 15, 16, 17, 18, 19, 20, 21, 22, 23]], ["Tard", [21, 22, 23, 0, 1]], ["Rien", []]];
   const html = `
     <div class="stack">
-      <div class="tl-big"><span id="prev"></span>${tlScale()}</div>
-      <div id="ranges" class="stack" style="gap:8px"></div>
-      <button class="btn block ghost" id="addR" style="border:1px dashed var(--line2)">${icon("plus")} Ajouter une plage</button>
+      <div class="de-sum" id="sum"></div>
+      ${HOUR_GROUPS.map(([l, a, b]) => `<div><div class="small muted" style="margin-bottom:6px">${l}</div>
+        <div class="hour-btns">${HOURS.slice(a, b).map((h) => `<button class="hb" data-h="${h}"><b>${pad(h)}h</b><small>→ ${pad((h + 1) % 24)}h</small></button>`).join("")}</div></div>`).join("")}
       <div class="chips" style="flex-wrap:wrap">${PRESETS.map(([l], i) => `<button class="chip" data-p="${i}">${l}</button>`).join("")}</div>
       <div class="divider" style="margin:4px 0"></div>
-      <div class="small muted">Copier sur</div>
+      <div class="small muted">Pareil pour</div>
       <div class="chips" style="flex-wrap:wrap">${DAYS.map((d, i) => i === w ? "" : `<button class="chip" data-copy="${i}">${d}</button>`).join("")}</div>
       <button class="btn primary block" id="save">Enregistrer</button>
     </div>`;
-  openModal(cap(DAYS_LONG[w]), html, (m, close) => {
-    const toSet = () => { const st = new Set(); ranges.forEach(([a, b]) => { for (let i = a; i < b; i++) st.add(HOURS[i]); }); return st; };
+  openModal(`${label || cap(DAYS_LONG[w])}${label && label !== cap(DAYS_LONG[w]) ? ` · ${DAYS_LONG[w]}` : ""}`, html, (m, close) => {
     const draw = () => {
-      const st = toSet();
-      $("#prev", m).innerHTML = timeline(HOURS.map((h) => (st.has(h) ? 1 : 0)), 1);
-      $("#ranges", m).innerHTML = ranges.length ? ranges.map(([a, b], k) => `<div class="range-row">
-        <span class="muted small">De</span>
-        <select class="input" data-s="${k}">${HOURS.map((h, i) => (i < 15 ? `<option value="${i}" ${i === a ? "selected" : ""}>${hourLabel(h)}</option>` : "")).join("")}</select>
-        <span class="muted small">à</span>
-        <select class="input" data-e="${k}">${HOURS.map((_, i) => (i + 1 > a ? `<option value="${i + 1}" ${i + 1 === b ? "selected" : ""}>${slotEnd(i + 1)}</option>` : "")).join("")}</select>
-        <button class="btn icon ghost sm" data-rm="${k}" aria-label="Retirer">${icon("x")}</button></div>`).join("")
-        : '<div class="center muted small" style="padding:8px 0">Pas dispo</div>';
-      $$("[data-s]", m).forEach((sel) => sel.onchange = () => { const k = +sel.dataset.s; ranges[k][0] = +sel.value; if (ranges[k][1] <= ranges[k][0]) ranges[k][1] = ranges[k][0] + 1; draw(); });
-      $$("[data-e]", m).forEach((sel) => sel.onchange = () => { ranges[+sel.dataset.e][1] = +sel.value; draw(); });
-      $$("[data-rm]", m).forEach((b) => b.onclick = () => { ranges.splice(+b.dataset.rm, 1); haptic(8); draw(); });
+      $$("[data-h]", m).forEach((b) => b.classList.toggle("on", sel.has(+b.dataset.h)));
+      const r = runs(HOURS.filter((h) => sel.has(h)));
+      $("#sum", m).innerHTML = r.length ? `<span class="tiny muted">Dispo</span><b>${r.map(rangeLabel).join("  ·  ")}</b>` : `<span class="tiny muted">Dispo</span><b class="dim">Pas dispo</b>`;
     };
     draw();
-    $("#addR", m).onclick = () => {
-      const last = ranges.length ? Math.max(...ranges.map((r) => r[1])) : 10;
-      const a = Math.min(last >= 15 ? 10 : last, 14);
-      ranges.push([a, Math.min(16, a + 3)]); haptic(8); draw();
-    };
-    $$("[data-p]", m).forEach((b) => b.onclick = () => { ranges = PRESETS[+b.dataset.p][1].map((r) => [...r]); haptic(8); draw(); });
+    $$("[data-h]", m).forEach((b) => b.onclick = () => { const h = +b.dataset.h; sel.has(h) ? sel.delete(h) : sel.add(h); haptic(8); draw(); });
+    $$("[data-p]", m).forEach((b) => b.onclick = () => { sel = new Set(PRESETS[+b.dataset.p][1]); haptic(8); draw(); });
     $$("[data-copy]", m).forEach((b) => b.onclick = () => { const d = +b.dataset.copy; copyTo.has(d) ? copyTo.delete(d) : copyTo.add(d); b.classList.toggle("on", copyTo.has(d)); });
     $("#save", m).onclick = () => act(async () => {
-      const sel = toSet();
       const days = [w, ...copyTo];
       ok(await sb.from("ph_availability").delete().eq("member_id", S.me.id).in("weekday", days));
       const ins = days.flatMap((d) => [...sel].map((h) => ({ member_id: S.me.id, weekday: d, hour: h })));
@@ -1171,16 +1172,16 @@ function openDayEditor(w, mine) {
 }
 
 // Détail équipe d'une journée : qui est là, heure par heure
-function openTeamDay(w, freeAt, n) {
+function openTeamDay(d, freeAt, n, label) {
   const list = HOURS.map((h) => {
-    const free = freeAt(w, h);
+    const free = freeAt(d, h);
     const missing = titulaires().filter((m) => !free.includes(m));
     return { h, free, missing };
   }).filter((x) => x.free.length);
-  const full = n ? runs(HOURS.filter((h) => freeAt(w, h).length >= n)) : [];
-  openModal(cap(DAYS_LONG[w]), `
+  const full = n ? runs(HOURS.filter((h) => freeAt(d, h).length >= n)) : [];
+  openModal(label || cap(DAYS_LONG[wdIdx(d)]), `
     ${list.length ? list.map(({ h, free, missing }) => `<div class="mrow">
-      <span class="mono" style="width:46px;font-weight:600">${hourLabel(h)}</span>
+      <span class="mono" style="width:86px;font-weight:600">${pad(h)}h → ${pad((h + 1) % 24)}h</span>
       <div class="grow small">${free.length === n ? '<span class="badge prism">Tous là</span>' : `<span class="muted">Manque ${missing.map((m) => esc(m.display_name)).join(", ")}</span>`}</div>
       <span class="tiny muted mono">${free.length}/${n}</span></div>`).join("")
     : '<div class="muted small">Aucun titulaire dispo ce jour-là.</div>'}
@@ -1189,7 +1190,8 @@ function openTeamDay(w, freeAt, n) {
     $("#plan", m)?.addEventListener("click", () => {
       const r = full[0];
       close();
-      openEventForm(null, { date: nextDateFor(w, r[0]), time: `${pad(r[0])}:00`, duration: Math.min(r.length, 3) * 60 });
+      const date = new Date(d); if (r[0] === 0 || r[0] === 1) date.setDate(date.getDate() + 1);
+      openEventForm(null, { date: dayKey(date), time: `${pad(r[0])}:00`, duration: Math.min(r.length, 3) * 60 });
     });
   });
 }
@@ -1222,9 +1224,11 @@ async function pageProgres(el, sub) {
 
 // ---------- Stats ----------
 // Seules les parties qui comptent : classées + Premier, ou customs (praccs, tournois)
-const isRanked = (s) => /compet|premier/i.test(s.mode || "");
+const isRanked = (s) => /compet/i.test(s.mode || "");
+const isPremier = (s) => /premier/i.test(s.mode || "");
 const isCustom = (s) => /custom/i.test(s.mode || "");
-const MODE_FR = { competitive: "Classé", premier: "Premier", custom: "Custom" };
+const STAT_MODES = [["ranked", "Ranked", isRanked], ["premier", "Premier", isPremier], ["custom", "Custom", isCustom]];
+const MODE_FR = { competitive: "Ranked", premier: "Premier", custom: "Custom" };
 const modeFr = (m) => MODE_FR[(m || "").toLowerCase()] || m || "";
 
 function summarize(list) {
@@ -1350,7 +1354,10 @@ async function renderStats(el) {
     gameAssets(),
   ]);
   const keySet = (secrets || []).find((s) => s.name === "henrik_api_key")?.is_set;
-  const pool = (all || []).filter((s) => (S.statsMode === "custom" ? isCustom(s) : isRanked(s)));
+  if (!STAT_MODES.some(([k]) => k === S.statsMode)) S.statsMode = "ranked";
+  const modeTest = STAT_MODES.find(([k]) => k === S.statsMode)[2];
+  const pool = (all || []).filter(modeTest);
+  const modeCount = Object.fromEntries(STAT_MODES.map(([k, , f]) => [k, (all || []).filter((x) => x.member_id === (member(S.statsMember) ? S.statsMember : S.me.id) && f(x)).length]));
   const players = S.members.filter((m) => m.status !== "staff");
   if (!S.statsMember || !member(S.statsMember)) S.statsMember = S.me.id;
   const sel = member(S.statsMember);
@@ -1379,13 +1386,13 @@ async function renderStats(el) {
     ${!keySet ? `<div class="notice warn">${icon("info")}<div><b>Clé HenrikDev manquante</b></div></div>` : ""}
     <div class="chips players">${players.map((m) => `<button class="chip ${m.id === sel.id ? "on" : ""}" data-m="${m.id}">${avatar(m, "xs")}${esc(m.display_name)}</button>`).join("")}</div>
     <div class="row between">
-      <div class="seg"><button data-mode="classe" class="${S.statsMode !== "custom" ? "on" : ""}">Classé + Premier</button><button data-mode="custom" class="${S.statsMode === "custom" ? "on" : ""}">Customs</button></div>
+      <div class="seg">${STAT_MODES.map(([k, l]) => `<button data-mode="${k}" class="${S.statsMode === k ? "on" : ""}">${l}${modeCount[k] ? ` <i class="seg-n">${modeCount[k]}</i>` : ""}</button>`).join("")}</div>
       <button class="btn icon" id="sync" title="Mettre à jour">${icon("refresh")}</button>
     </div>
 
     ${F.agent || F.map ? `<div class="chips">${F.agent ? `<button class="chip on" data-clear="agent">${agentIcon(A, F.agent, "xs")}${esc(F.agent)} ${icon("x", "xs")}</button>` : ""}${F.map ? `<button class="chip on" data-clear="map">${esc(F.map)} ${icon("x", "xs")}</button>` : ""}<span class="tiny muted" style="align-self:center">${mine.length} partie${mine.length > 1 ? "s" : ""}</span></div>` : ""}
     ${!sel.riot_name ? `<div class="card empty"><b>Pas de Riot ID</b>${sel.id === S.me.id ? 'Ajoute ton Riot ID dans <a href="#/equipe" style="text-decoration:underline">Équipe → Mon profil</a>.' : `${esc(sel.display_name)} n'a pas encore mis son Riot ID.`}</div>`
-    : !sm ? `<div class="card empty"><b>${S.statsMode === "custom" ? "Aucune partie custom" : "Aucune partie classée ou Premier"}</b></div>`
+    : !sm ? `<div class="card empty"><b>Aucune partie ${STAT_MODES.find(([k]) => k === S.statsMode)[1]}</b></div>`
     : `
     <div class="card player-hero" ${mainA.color ? `style="--agent:${esc(mainA.color)}"` : ""}>
       ${mainA.bust ? `<img class="hero-agent" src="${esc(mainA.bust)}" alt="" loading="lazy">` : ""}
@@ -1896,49 +1903,65 @@ async function loadStratData(id = null) {
   return { strats: strats || [], comps: comps || [], A };
 }
 
-// ---------- Accueil : une tuile par map ----------
-async function pageStratsHome(el) {
+// ---------- Strats & compos : vue outil (filtres + liste) ----------
+async function pageStratsHome(el, preMap, preTab) {
+  if (preMap !== undefined) { S.stMap = MAPS.includes(preMap) ? preMap : null; }
+  if (preTab) S.stTab = preTab;
+  S.stTab ||= "strats"; S.stSide ||= "all"; S.stQ ??= "";
   const { strats, comps, A } = await loadStratData();
-  const n = (list, m) => list.filter((x) => x.map === m).length;
-  const sorted = [...MAPS].sort((a, b) => (n(strats, b) + n(comps, b)) - (n(strats, a) + n(comps, a)));
-  el.innerHTML = `<div class="page-head"><h1>Strats</h1></div>
-    <div class="map-hub-grid">${sorted.map((m) => {
-      const s = n(strats, m), c = n(comps, m);
-      return `<a class="map-tile" href="#/strats/${m}" ${mapBg(A, m)}>
-        <b>${m}</b><span>${s || c ? `${s} strat${s > 1 ? "s" : ""} · ${c} compo${c > 1 ? "s" : ""}` : "Vide"}</span></a>`;
-    }).join("")}</div>`;
-}
+  const isS = S.stTab === "strats";
+  const items = isS ? strats : comps;
+  const cnt = (m) => items.filter((x) => x.map === m).length;
+  const mapsShown = MAPS.filter((m) => cnt(m) || m === S.stMap).concat(MAPS.filter((m) => !cnt(m) && m !== S.stMap));
+  const newHref = `${isS ? "#/strat/new" : "#/compo/new"}${S.stMap ? `?map=${S.stMap}` : ""}`;
 
-// ---------- Une map : ses strats et ses compos ----------
-async function pageMapHub(el, map, tab) {
-  if (!MAPS.includes(map)) { location.hash = "#/strats"; return; }
-  const { strats, comps, A } = await loadStratData();
-  const st = strats.filter((x) => x.map === map), cp = comps.filter((x) => x.map === map);
-  tab = tab === "compos" ? "compos" : "strats";
-  const mm = mapOf(A, map);
   el.innerHTML = `
-    <div class="map-hero" ${mapBg(A, map)}>
-      <a class="btn icon ghost" href="#/strats" aria-label="Maps">${icon("back")}</a>
-      <div class="grow"><div class="tiny muted">Map</div><h1>${map}</h1></div>
-      ${mm.minimap ? `<img class="mh-mini" src="${esc(mm.minimap)}" alt="">` : ""}
-    </div>
-    <div class="row between" style="margin:14px 0">
-      <div class="seg"><a href="#/strats/${map}" class="${tab === "strats" ? "on" : ""}">Strats <i class="seg-n">${st.length}</i></a><a href="#/strats/${map}?compos" class="${tab === "compos" ? "on" : ""}">Compos <i class="seg-n">${cp.length}</i></a></div>
-      <a class="btn primary sm" href="${tab === "strats" ? `#/strat/new?map=${map}` : `#/compo/new?map=${map}`}">${icon("plus")} ${tab === "strats" ? "Strat" : "Compo"}</a>
-    </div>
-    ${tab === "strats" ? `<div class="strat-grid">${st.length ? st.map((s) => {
-      const comp = comps.find((c) => c.id === s.comp_id), k = s.nsteps ?? (s.steps || []).length;
-      return `<a class="card strat-card" href="#/strat/${s.id}">
-        <div class="sc-map">${mm.minimap ? `<img src="${esc(mm.minimap)}" alt="" loading="lazy">` : ""}${stratThumb(s)}</div>
-        <div class="sc-body">
-          <div class="row" style="gap:8px"><span class="side-badge ${s.side}">${s.side === "def" ? "DEF" : "ATK"}</span><span class="tiny muted">${k} étape${k > 1 ? "s" : ""}</span></div>
-          <b class="ellipsis">${esc(s.title || "Sans titre")}</b>
-          ${comp ? `<div class="sc-comp">${(comp.slots || []).filter((x) => x.agent).map((x) => agentIcon(A, x.agent, "xs")).join("")}</div>` : ""}
-        </div></a>`;
-    }).join("") : `<div class="card empty" style="grid-column:1/-1"><b>Aucune strat sur ${map}</b><a class="btn sm" style="margin-top:12px" href="#/strat/new?map=${map}">${icon("plus")} Créer</a></div>`}</div>`
-    : `<div class="comp-list" style="margin-top:0">${cp.length ? cp.map((c) => `<a class="comp-row" href="#/compo/${c.id}" ${mapBg(A, c.map)}>
-        <div class="cr-head"><div class="grow" style="min-width:0"><b class="ellipsis cr-title">${esc(c.name || c.map)}</b><span class="tiny cr-meta">${relDay(c.updated_at || Date.now())}</span></div>${icon("chevron", "rot")}</div>
-        ${compMiniHTML(c, A)}</a>`).join("") : `<div class="card empty full"><b>Aucune compo sur ${map}</b><a class="btn sm" style="margin-top:12px" href="#/compo/new?map=${map}">${icon("plus")} Créer</a></div>`}</div>`}`;
+    <div class="page-head row between"><h1>Strats</h1><a class="btn primary sm" href="${newHref}">${icon("plus")} ${isS ? "Nouvelle strat" : "Nouvelle compo"}</a></div>
+    <div class="seg st-tabs"><button data-st="strats" class="${isS ? "on" : ""}">${icon("pen")} Strats <i class="seg-n">${strats.length}</i></button><button data-st="compos" class="${!isS ? "on" : ""}">${icon("layers")} Compos <i class="seg-n">${comps.length}</i></button></div>
+    <div class="st-layout">
+      <aside class="strat-filter">
+        <label class="st-search">${icon("search")}<input id="stq" placeholder="Chercher un nom" value="${esc(S.stQ)}" autocomplete="off"></label>
+        <div class="st-maps">
+          <button class="st-map ${!S.stMap ? "on" : ""}" data-sm=""><span class="grow">Toutes les maps</span><i>${items.length}</i></button>
+          ${mapsShown.map((m) => `<button class="st-map ${S.stMap === m ? "on" : ""} ${cnt(m) ? "" : "empty"}" data-sm="${m}"><span class="st-thumb" ${mapBg(A, m)}></span><span class="grow">${m}</span>${cnt(m) ? `<i>${cnt(m)}</i>` : ""}</button>`).join("")}
+        </div>
+        ${isS ? `<div class="seg sm st-side"><button data-ss="all" class="${S.stSide === "all" ? "on" : ""}">Tous</button><button data-ss="atk" class="${S.stSide === "atk" ? "on" : ""}">ATK</button><button data-ss="def" class="${S.stSide === "def" ? "on" : ""}">DEF</button></div>` : ""}
+      </aside>
+      <section class="st-list" id="stList"></section>
+    </div>`;
+
+  const drawList = () => {
+    const q = S.stQ.trim().toLowerCase();
+    const list = items.filter((x) => (!S.stMap || x.map === S.stMap) && (!isS || S.stSide === "all" || x.side === S.stSide)
+      && (!q || (isS ? x.title || "" : x.name || "").toLowerCase().includes(q)));
+    const groups = S.stMap ? [[S.stMap, list]] : MAPS.map((m) => [m, list.filter((x) => x.map === m)]).filter(([, l]) => l.length);
+    const stratRow = (s) => {
+      const mm = mapOf(A, s.map), comp = comps.find((c) => c.id === s.comp_id), k = s.nsteps ?? (s.steps || []).length;
+      return `<a class="srow" href="#/strat/${s.id}">
+        <span class="sr-thumb">${mm.minimap ? `<img src="${esc(mm.minimap)}" alt="" loading="lazy">` : ""}${stratThumb(s)}</span>
+        <span class="sr-main"><b class="ellipsis">${esc(s.title || "Sans titre")}</b>
+          <span class="sr-meta"><span class="side-badge ${s.side}">${s.side === "def" ? "DEF" : "ATK"}</span><span>${k} étape${k > 1 ? "s" : ""}</span><span>${relDay(s.updated_at || Date.now())}</span></span></span>
+        ${comp ? `<span class="sr-comp">${(comp.slots || []).filter((x) => x.agent).map((x) => agentIcon(A, x.agent, "xs")).join("")}</span>` : ""}
+        ${icon("chevron", "rot dim")}</a>`;
+    };
+    const compRow = (c) => `<a class="srow comp" href="#/compo/${c.id}">
+        <span class="sr-main"><b class="ellipsis">${esc(c.name || c.map)}</b><span class="sr-meta"><span>${relDay(c.updated_at || Date.now())}</span></span></span>
+        <span class="sr-agents">${[0, 1, 2, 3, 4].map((i) => { const x = (c.slots || [])[i] || {}, m = x.member ? member(x.member) : null, a = agentOf(A, x.agent);
+          return `<span class="sra" style="--rc:${ROLE_COLOR[a.role] || "var(--line2)"}">${x.agent ? `<img src="${esc(a.icon || "")}" alt="" loading="lazy">` : "<em></em>"}<small class="ellipsis">${m ? esc(m.display_name) : x.agent ? esc(x.agent) : "—"}</small></span>`; }).join("")}</span>
+        ${icon("chevron", "rot dim")}</a>`;
+    $("#stList", el).innerHTML = groups.length ? groups.map(([m, l]) => `
+      <div class="st-group"><div class="st-ghead"><span class="st-thumb" ${mapBg(A, m)}></span><b>${m}</b><span class="tiny muted">${l.length}</span>
+        <span class="grow"></span><a class="btn ghost sm" href="${isS ? "#/strat/new" : "#/compo/new"}?map=${m}">${icon("plus")}</a></div>
+        <div class="st-rows">${l.map(isS ? stratRow : compRow).join("")}</div></div>`).join("")
+      : `<div class="card empty"><b>${q ? "Aucun résultat" : `Aucune ${isS ? "strat" : "compo"}${S.stMap ? ` sur ${S.stMap}` : ""}`}</b>
+          <a class="btn sm" style="margin-top:12px" href="${newHref}">${icon("plus")} ${isS ? "Créer une strat" : "Créer une compo"}</a></div>`;
+  };
+  drawList();
+  $$("[data-st]", el).forEach((b) => b.onclick = () => { S.stTab = b.dataset.st; haptic(8); route(); });
+  $$("[data-sm]", el).forEach((b) => b.onclick = () => { S.stMap = b.dataset.sm || null; haptic(8); route(); });
+  $$("[data-ss]", el).forEach((b) => b.onclick = () => { S.stSide = b.dataset.ss; $$("[data-ss]", el).forEach((x) => x.classList.toggle("on", x === b)); drawList(); });
+  $("#stq", el).oninput = (e) => { S.stQ = e.target.value; drawList(); };
+  const on = $(".st-map.on", el); if (on && matchMedia("(max-width: 899px)").matches) requestAnimationFrame(() => on.scrollIntoView({ inline: "center", block: "nearest" }));
 }
 
 function stratThumb(st) {
@@ -2109,7 +2132,7 @@ async function pageStratEdit(el, id, preMap) {
       <div class="sbx-main" id="sbxMain">
         <svg id="board"></svg>
         <div class="sbx-steps" id="steps"></div>
-        <nav class="sbx-tools">${TOOLS.map(([k, ic, l, kb]) => `<button class="tl" data-tool="${k}" title="${l} (${kb})">${icon(ic)}<span>${l}</span></button>`).join("")}</nav>
+        <nav class="sbx-tools">${TOOLS.map(([k, ic, l, kb]) => `<button class="tbtn" data-tool="${k}" title="${l} (${kb})">${icon(ic)}<span>${l}</span></button>`).join("")}</nav>
         <div class="sbx-zoom">
           <button class="btn icon sm" id="zin" title="Zoom +">${icon("plus")}</button>
           <button class="btn icon sm" id="zout" title="Zoom −">${icon("minus")}</button>
