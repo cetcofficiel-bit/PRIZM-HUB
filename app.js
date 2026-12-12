@@ -1395,7 +1395,7 @@ async function renderStats(el) {
     : !sm ? `<div class="card empty"><b>Aucune partie ${STAT_MODES.find(([k]) => k === S.statsMode)[1]}</b></div>`
     : `
     <div class="card player-hero" ${mainA.color ? `style="--agent:${esc(mainA.color)}"` : ""}>
-      ${mainA.bust ? `<img class="hero-agent" src="${esc(mainA.bust)}" alt="" loading="lazy">` : ""}
+      ${mainA.bust ? `<img class="hero-agent" src="${esc(mainA.bust)}" alt="" decoding="async" fetchpriority="high">` : ""}
       <div class="ph-info">
         <div class="tiny muted">${esc(sel.riot_name)}#${esc(sel.riot_tag)}</div>
         <h2 class="hero-title">${esc(sel.display_name)}</h2>
