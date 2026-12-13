@@ -75,6 +75,9 @@ const I = {
   trophy: '<path d="M8 4h8v5a4 4 0 0 1-8 0zM8 6H4.5a3 3 0 0 0 3.5 4M16 6h3.5a3 3 0 0 1-3.5 4M12 13v4M8.5 20h7M10 17h4v3h-4z"/>',
   shield: '<path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.2 7.5 9.5 4.3-1.3 7.5-4.9 7.5-9.5V6z"/><path d="m9 12 2 2 4-4"/>',
   eye: '<path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
+  bolt: '<path d="M13 2.5 5 13.5h6l-1 8 8-11h-6z"/>',
+  radar: '<circle cx="12" cy="12" r="8.5"/><path d="M12 12 18 6M12 7.5a4.5 4.5 0 1 0 4.5 4.5"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/>',
+  cloud: '<path d="M7 18.5a4.5 4.5 0 0 1-.6-9 6 6 0 0 1 11.3 1.6A3.8 3.8 0 0 1 17 18.5z"/>',
   play: '<path d="M8 5.5v13l10.5-6.5z" fill="currentColor" stroke="none"/>',
   pause: '<path d="M8 5v14M16 5v14"/>',
   eraser: '<path d="m4 15 9-9a2 2 0 0 1 3 0l3 3a2 2 0 0 1 0 3l-7 7H8z"/><path d="M8 19h12M9 10l6 6"/>',
@@ -1351,6 +1354,7 @@ const ROLE_SVG = {
   // IGL : mégaphone = celui qui fait les calls
   IGL: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v4h3l7 4.5v-13L7 10z" fill="currentColor" fill-opacity=".25"/><path d="M17.5 9a4 4 0 0 1 0 6M20 6.5a7.5 7.5 0 0 1 0 11"/><path d="M7 14l1.2 5h2.6l-.9-4"/></svg>',
 };
+const ROLE_GLYPH = { Duelist: "bolt", Initiator: "radar", Controller: "cloud", Sentinel: "shield" };
 const roleIcon = (A, role, cls = "") => {
   if (!role) return "";
   if (ROLE_SVG[role]) return `<span class="role-ic svg ${cls}" title="${esc(ROLE_FR[role] || role)}">${ROLE_SVG[role]}</span>`;
@@ -3081,7 +3085,7 @@ async function pageCompare(el, ids) {
 
   el.innerHTML = `${stratsNav("compos")}
     <div class="page-head row between"><div class="row" style="gap:6px"><a class="btn icon ghost" href="#/compos" aria-label="Compos" style="margin-left:-8px">${icon("back")}</a><h1>Comparatif</h1></div>
-      <div class="row" style="gap:8px"><button class="btn sm" id="cmpEdit">${icon("columns")} Changer</button><button class="btn primary sm" id="cmpImg">${icon("download")} Image</button></div></div>
+      <div class="row cmp-actions" style="gap:8px"><button class="btn sm" id="cmpEdit">${icon("columns")} Changer</button><button class="btn sm" id="cmpCap" title="Vue à capturer, avec les portraits">${icon("fit")} Capture</button><button class="btn primary sm" id="cmpImg">${icon("download")} Image</button></div></div>
     ${common.length ? `<div class="cmp-common"><span class="tiny muted">En commun</span>${common.map((a) => `<span class="cmp-chip">${agentIcon(A, a, "xs")}${esc(a)}</span>`).join("")}</div>` : ""}
     <div class="cmp-grid" style="--n:${list.length}">${list.map((c, i) => {
       const f = facts[i];
@@ -3100,16 +3104,37 @@ async function pageCompare(el, ids) {
       </div>`;
     }).join("")}</div>`;
   $("#cmpEdit", el).onclick = () => openComparePicker(list.map((c) => c.id));
+  // Vue « capture » : plein écran sans menus, pour une capture d'écran avec les portraits
+  $("#cmpCap", el).onclick = () => {
+    document.body.classList.add("capture"); haptic(10);
+    toast("Fais ta capture d'écran · touche l'écran pour sortir");
+    const out = () => { document.body.classList.remove("capture"); document.removeEventListener("click", out, true); };
+    setTimeout(() => document.addEventListener("click", out, true), 400);
+  };
   $("#cmpImg", el).onclick = () => act(async () => { await exportCompareImage(list, facts, A, common); });
 }
 
 // Image du comparatif (à envoyer sur Discord) : noms, rôles, joueurs et chiffres
+// Charge une de nos icônes en image (pour la dessiner dans le canvas)
+const iconImg = (name, color) => new Promise((res) => {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="96" height="96" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="${color}">${I[name] || ""}</svg>`;
+  const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+});
 async function exportCompareImage(list, facts, A, common) {
   const W = 1400, rowH = 250, head = 150, H = head + list.length * rowH + 50, dpr = 2;
   const cv = document.createElement("canvas"); cv.width = W * dpr; cv.height = H * dpr;
   const g = cv.getContext("2d"); g.scale(dpr, dpr);
   const font = (w, s) => `${w} ${s}px "Inter Tight", Inter, system-ui, sans-serif`;
   const rr = (x, y, w, h, r) => { g.beginPath(); g.roundRect(x, y, w, h, r); };
+  const css = (v) => v.startsWith("var(") ? getComputedStyle(document.documentElement).getPropertyValue(v.slice(4, -1)).trim() || "#ccc" : v;
+  // pictogrammes (nos propres icônes) préchargés une fois
+  const G = {};
+  await Promise.all([
+    ...ROLE_KEYS.map(async (r) => { G[`r:${r}`] = await iconImg(ROLE_GLYPH[r], ROLE_COLOR[r]); }),
+    ...COMP_TAGS.map(async (t) => { G[`t:${t.key}`] = await iconImg(t.icon, css(t.color)); }),
+    (async () => { G["p:agr"] = await iconImg("swords", css("var(--atk)")); G["p:def"] = await iconImg("shield", css("var(--def)")); G["p:eq"] = await iconImg("columns", "#c9ccd1"); })(),
+  ]);
+  const ic = (k, x, y, sz) => { if (G[k]) g.drawImage(G[k], x, y, sz, sz); };
   g.fillStyle = "#08090b"; g.fillRect(0, 0, W, H);
   const glow = g.createRadialGradient(W * .85, 0, 0, W * .85, 0, 700); glow.addColorStop(0, "rgba(255,255,255,.07)"); glow.addColorStop(1, "rgba(255,255,255,0)"); g.fillStyle = glow; g.fillRect(0, 0, W, H);
   try { const logo = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = "assets/logo.png"; }); g.drawImage(logo, 60, 46, 150, 150 * logo.height / logo.width); } catch (_) {}
@@ -3121,25 +3146,27 @@ async function exportCompareImage(list, facts, A, common) {
     rr(40, y, W - 80, rowH - 20, 22); g.fillStyle = "#121418"; g.fill(); g.strokeStyle = "rgba(255,255,255,.10)"; g.lineWidth = 1.5; g.stroke();
     g.fillStyle = "#f4f4f4"; g.font = font(800, 30); g.fillText((c.name || c.map || "Compo").slice(0, 22), 72, y + 54);
     g.fillStyle = "#8a8f96"; g.font = font(700, 15); g.fillText((c.map || "Sans map").toUpperCase(), 72, y + 80);
-    const an = compAnalysis(c, A), css = (v) => v.startsWith("var(") ? getComputedStyle(document.documentElement).getPropertyValue(v.slice(4, -1)).trim() || "#ccc" : v;
+    const an = compAnalysis(c, A);
     let ly = y + 112;
     if (an.ready) {
       // profil + jauge défensive ↔ agressive
-      g.fillStyle = css(an.profile.color); g.font = font(800, 20); g.fillText(an.profile.label, 72, ly);
+      ic(an.agr >= 3 ? "p:agr" : an.agr <= -2 ? "p:def" : "p:eq", 72, ly - 18, 22);
+      g.fillStyle = css(an.profile.color); g.font = font(800, 20); g.fillText(an.profile.label, 100, ly);
       rr(72, ly + 10, 250, 6, 3); g.fillStyle = "rgba(255,255,255,.1)"; g.fill();
       g.fillStyle = css(an.profile.color); g.beginPath(); g.arc(72 + 250 * an.profile.pct / 100, ly + 13, 7, 0, 7); g.fill();
       // étiquettes en pastilles
       let tx = 72, ty = ly + 30;
       an.tags.filter((t) => t.key !== "agro" && t.key !== "def").slice(0, 3).forEach((t) => {
-        g.font = font(700, 14); const w = g.measureText(t.label).width + 22;
+        g.font = font(700, 14); const w = g.measureText(t.label).width + 40;
         if (tx + w > 350) { tx = 72; ty += 30; }
         const col = css(t.color);
         rr(tx, ty, w, 24, 12); g.fillStyle = col + "26"; g.fill(); g.strokeStyle = col + "80"; g.lineWidth = 1; g.stroke();
-        g.fillStyle = col; g.fillText(t.label, tx + 11, ty + 17); tx += w + 6;
+        ic(`t:${t.key}`, tx + 8, ty + 5, 14);
+        g.fillStyle = col; g.fillText(t.label, tx + 28, ty + 17); tx += w + 6;
       });
       ly = ty + 46;
     }
-    let rx = 72; ROLE_KEYS.forEach((r) => { g.fillStyle = ROLE_COLOR[r]; g.beginPath(); g.arc(rx + 6, ly - 6, 6, 0, 7); g.fill(); g.fillStyle = f.roles[r] ? "#e8e8e8" : "#555"; g.font = font(700, 17); g.fillText(String(f.roles[r]), rx + 17, ly); rx += 48; });
+    let rx = 72; ROLE_KEYS.forEach((r) => { g.globalAlpha = f.roles[r] ? 1 : .35; ic(`r:${r}`, rx, ly - 17, 18); g.globalAlpha = 1; g.fillStyle = f.roles[r] ? "#e8e8e8" : "#555"; g.font = font(700, 17); g.fillText(String(f.roles[r]), rx + 22, ly); rx += 50; });
     if (f.games) { g.fillStyle = "#8a8f96"; g.font = font(600, 15); g.fillText(`Expérience : ${f.games} partie${f.games > 1 ? "s" : ""} · ${f.wr}%`, 72 + 200, ly); }
     const x0 = 380, cw = (W - 80 - x0 - 24) / 5;
     f.slots.forEach((x, j) => {
@@ -3150,8 +3177,9 @@ async function exportCompareImage(list, facts, A, common) {
       if (x.agent) { g.save(); g.clip(); g.fillStyle = col; g.fillRect(cx + 6, top, cw - 12, 6); const gr = g.createLinearGradient(0, top, 0, top + h); gr.addColorStop(0, col + "22"); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.fillRect(cx + 6, top, cw - 12, h); g.restore(); }
       g.strokeStyle = x.agent && !common.includes(x.agent) ? col : "rgba(255,255,255,.08)"; g.lineWidth = x.agent && !common.includes(x.agent) ? 2 : 1.5; g.stroke();
       // contenu centré verticalement selon ce qu'il y a à afficher
-      const lines = (x.agent ? 2 : 1) + (m ? 1 : 0) + (p ? 1 : 0);
+      const lines = (x.agent ? 3 : 1) + (m ? 1 : 0) + (p ? 1 : 0);
       let ty = top + h / 2 - (lines * 28) / 2 + 22;
+      if (a.role) { ic(`r:${a.role}`, cx + cw / 2 - 17, ty - 22, 34); ty += 40; }
       g.textAlign = "center";
       g.fillStyle = x.agent ? "#f4f4f4" : "#555"; g.font = font(800, 25); g.fillText((x.agent || "Vide").slice(0, 12), cx + cw / 2, ty); ty += 26;
       if (a.role) { g.fillStyle = col; g.font = font(800, 13); g.fillText(ROLE_FR[a.role].toUpperCase(), cx + cw / 2, ty); ty += 30; }

@@ -1277,3 +1277,7 @@ div.pb-embed { margin: 10px 0; user-select: none; }
 .cg-stylefilter button .i { width: 14px; height: 14px; color: var(--sc, currentColor); }
 .cg-stylefilter button.on { color: var(--text); background: rgba(255, 255, 255, .08); border-color: var(--line2); }
 .cmp-col .style-tags { margin-top: -2px; }
+/* Vue capture du comparatif */
+body.capture .topbar, body.capture nav.tabs, body.capture .st-nav, body.capture .cmp-actions, body.capture .page-head .btn.icon, body.capture #toast-root { display: none !important; }
+body.capture main { padding-top: 16px; }
+body.capture .cmp-grid { gap: 8px; }
