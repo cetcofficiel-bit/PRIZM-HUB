@@ -1,5 +1,5 @@
 // PRIZM-HUB service worker : hors-ligne basique + notifications push
-const CACHE = "prizm-hub-v24";
+const CACHE = "prizm-hub-v25";
 const IMG_CACHE = "prizm-img-v1";
 const SHELL = ["./", "index.html", "styles.css", "app.js", "bg.js", "config.js", "manifest.webmanifest",
   "assets/logo.png", "assets/badge-96.png", "assets/icon-192.png", "assets/icon-512.png", "assets/favicon.png"];
@@ -20,7 +20,7 @@ self.addEventListener("fetch", (e) => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   const sameOrigin = url.origin === location.origin;
-  const isGameImg = url.hostname === "media.valorant-api.com";
+  const isGameImg = url.hostname === "media.valorant-api.com" || url.hostname === "wsrv.nl";
   if (!sameOrigin && !isGameImg) return;
 
   const cacheFirst = isGameImg || url.search.includes("v=") || url.pathname.includes("/assets/");

@@ -1338,6 +1338,9 @@ function agentIcon(A, name, cls = "") {
   return a.icon ? `<img class="agent-ic ${cls}" src="${esc(a.icon)}" alt="${esc(name)}" loading="lazy">` : `<span class="agent-ic ${cls} ph">${esc((name || "?").slice(0, 2))}</span>`;
 }
 const mapBg = (A, name) => { const m = mapOf(A, name); return m.banner ? `style="--bg:url('${esc(m.banner)}')"` : ""; };
+// Grande image de la map, redimensionnée et compressée (wsrv.nl) ; si le service ne répond pas, la bannière d'origine prend le relais
+const hdUrl = (url, w) => `https://wsrv.nl/?url=${encodeURIComponent(url.replace(/^https?:\/\//, ""))}&w=${w}&output=webp&q=80`;
+const mapBgHD = (A, name, w = 800) => { const m = mapOf(A, name); if (!m.splash) return mapBg(A, name); return `style="--bg:url('${esc(hdUrl(m.splash, w))}') center / cover, url('${esc(m.banner || "")}')"`; };
 
 function acsChart(list, A) {
   const pts = list.filter((s) => s.acs != null).slice().reverse();
@@ -1455,14 +1458,14 @@ async function renderStats(el) {
     </div>
 
     <div class="card"><div class="card-title"><h2>Maps</h2></div>
-      <div class="map-grid">${maps.slice(0, 6).map((g) => `<button class="map-card ${F.map === g.key ? "on" : ""}" data-fmap="${esc(g.key)}" ${mapBg(A, g.key)}>
+      <div class="map-grid">${maps.slice(0, 6).map((g) => `<button class="map-card ${F.map === g.key ? "on" : ""}" data-fmap="${esc(g.key)}" ${mapBgHD(A, g.key, 480)}>
         <div class="mc-name">${esc(g.key)}</div>
         <div class="mc-rec"><b>${g.sm.wins}V ${g.list.length - g.sm.wins}D</b><span>${g.sm.wr}%</span></div>
         <div class="mc-bar"><div style="width:${g.sm.wr}%"></div></div></button>`).join("")}</div>
     </div>
 
     <div class="card"><h2>Dernières parties</h2>
-      <div class="matches">${mine.slice(0, 10).map((s) => `<button class="match ${s.won ? "w" : s.won === false ? "l" : ""}" data-match="${esc(s.match_id)}" ${mapBg(A, s.map)}>
+      <div class="matches">${mine.slice(0, 10).map((s) => `<button class="match ${s.won ? "w" : s.won === false ? "l" : ""}" data-match="${esc(s.match_id)}" ${mapBgHD(A, s.map, 480)}>
         ${agentIcon(A, s.agent)}
         <div class="m-main"><b>${esc(s.map || "—")}</b><span class="tiny muted">${modeFr(s.mode)} · ${new Date(s.played_at).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })}</span></div>
         <div class="m-score"><b>${s.rounds_won ?? "?"}–${s.rounds_lost ?? "?"}</b><span>${s.won ? "Victoire" : s.won === false ? "Défaite" : ""}</span></div>
@@ -1479,7 +1482,7 @@ async function renderStats(el) {
     </div>` : ""}
 
     ${teamMaps.length ? `<div class="card"><div class="card-title"><h2>Maps de l'équipe</h2></div>
-      <div class="map-grid">${teamMaps.map((p) => `<div class="map-card" ${mapBg(A, p.map)}>
+      <div class="map-grid">${teamMaps.map((p) => `<div class="map-card" ${mapBgHD(A, p.map, 480)}>
         <div class="mc-name">${esc(p.map)}</div>
         <div class="mc-rec"><b>${p.w}V ${p.n - p.w}D</b><span>${Math.round((p.w / p.n) * 100)}%</span></div>
         <div class="mc-bar"><div style="width:${Math.round((p.w / p.n) * 100)}%"></div></div></div>`).join("")}</div></div>` : ""}
@@ -1578,7 +1581,7 @@ function compMiniHTML(c, A) {
 function openMapSheet(current, counts, onPick, withAll = false) {
   return getAssetsThen((A) => openModal("Map", `<div class="map-sheet">
     ${withAll ? `<button class="ms-tile all ${!current ? "on" : ""}" data-pick=""><b>Toutes</b>${counts ? `<i>${Object.values(counts).reduce((a, b) => a + b, 0)}</i>` : ""}</button>` : ""}
-    ${MAPS.map((m) => `<button class="ms-tile ${current === m ? "on" : ""}" data-pick="${m}" ${mapBg(A, m)}><b>${m}</b>${counts?.[m] ? `<i>${counts[m]}</i>` : ""}</button>`).join("")}
+    ${MAPS.map((m) => `<button class="ms-tile ${current === m ? "on" : ""}" data-pick="${m}" ${mapBgHD(A, m, 480)}><b>${m}</b>${counts?.[m] ? `<i>${counts[m]}</i>` : ""}</button>`).join("")}
   </div>`, (box, close) => {
     $$("[data-pick]", box).forEach((b) => b.onclick = () => { haptic(10); close(); onPick(b.dataset.pick || null); });
   }));
@@ -1670,7 +1673,7 @@ async function pageCompoEdit(el, id, preMap) {
     el.innerHTML = `
       <div class="ce-bar">
         <a class="btn icon ghost" href="#/compos" aria-label="Compos">${icon("back")}</a>
-        <button class="map-chip" id="cmap" ${mapBg(A, D.map)}><b>${D.map}</b>${icon("chevron")}</button>
+        <button class="map-chip" id="cmap" ${mapBgHD(A, D.map, 480)}><b>${D.map}</b>${icon("chevron")}</button>
         <span class="grow"></span>
         <span id="cstatus" class="save-dot"></span>
         <button class="btn icon ghost" id="undo" ${D.undo.length ? "" : "disabled"} title="Annuler (Ctrl+Z)">${icon("undo")}</button>
@@ -2172,7 +2175,7 @@ async function pageStratEdit(el, id, preMap) {
     el.innerHTML = `<div class="sbx2">
       <div class="s-top">
         <a class="btn icon ghost" href="${back}" aria-label="Retour">${icon("back")}</a>
-        <button class="s-mapcard" id="smap" ${mapBg(A, D.map)}><b>${D.map}</b>${icon("chevron")}</button>
+        <button class="s-mapcard" id="smap" ${mapBgHD(A, D.map, 560)}><b>${D.map}</b>${icon("chevron")}</button>
         <button class="s-side ${D.side}" id="sside" title="Changer de camp">${icon("refresh")}<span>${D.side === "def" ? "Défense" : "Attaque"}</span></button>
         <input class="s-title" id="stitleTop" maxlength="80" value="${esc(D.title)}" placeholder="Nom de la strat">
       </div>
@@ -2582,15 +2585,15 @@ async function pageComposGrid(el) {
         const list = byMap[m], c = list[0], n = c ? filled(c) : 0;
         const slots = c ? [0, 1, 2, 3, 4].map((i) => (c.slots || [])[i] || {}) : [];
         return `<button class="cg-card" data-cgmap="${m}">
-          <div class="cg-top" ${c ? "" : mapBg(A, m)}>
-            ${c ? `<div class="cg-stripes">${slots.map((x) => { const a = agentOf(A, x.agent); return `<span style="--rc:${ROLE_COLOR[a.role] || "#2a2a2a"}">${x.agent ? `<img src="${esc(a.bust || a.icon || "")}" alt="" loading="lazy">` : ""}</span>`; }).join("")}</div>` : ""}
+          <div class="cg-top" ${mapBgHD(A, m, 720)}>
             <span class="cg-count ${n === 5 ? "full" : ""}">${n}/5</span>
             ${list.length > 1 ? `<span class="cg-more">${list.length} compos</span>` : ""}
           </div>
           <div class="cg-body">
             <div class="row between" style="gap:8px"><b class="cg-name">${m}</b>${c ? `<span class="tiny muted">${relDay(c.updated_at || Date.now())}</span>` : '<span class="tiny dim">Pas de compo</span>'}</div>
-            ${c ? `<div class="row between" style="gap:8px;margin-top:6px"><span class="ellipsis small muted">${esc(c.name || "Compo")}</span>
-              <span class="cg-avatars">${slots.filter((x) => x.member).map((x) => avatar(member(x.member), "xs")).join("")}</span></div>` : ""}
+            ${c ? `<div class="ellipsis small muted" style="margin-top:4px">${esc(c.name || "Compo")}</div>
+              <div class="cg-agents">${slots.map((x) => { const a = agentOf(A, x.agent), mb = x.member ? member(x.member) : null;
+                return `<span class="cga" style="--rc:${ROLE_COLOR[a.role] || "var(--line2)"}" title="${esc(x.agent || "—")}${mb ? ` · ${esc(mb.display_name)}` : ""}">${x.agent ? `<img src="${esc(a.icon || "")}" alt="" loading="lazy">` : "<em></em>"}</span>`; }).join("")}</div>` : ""}
           </div></button>`;
       }).join("")}`;
     $$("[data-cgmap]", el).forEach((b) => b.onclick = () => {

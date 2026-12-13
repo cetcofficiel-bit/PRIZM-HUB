@@ -1191,3 +1191,8 @@ div.pb-embed { margin: 10px 0; user-select: none; }
 .pb-kind .i { width: 13px; height: 13px; }
 .pb-missing { display: inline-block; padding: 8px 12px; border-radius: 10px; border: 1px dashed var(--line2); color: var(--dim); font-size: .85rem; }
 .colors.big .col { width: 40px; height: 40px; }
+.cg-agents { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; margin-top: 10px; }
+.cga img, .cga em { display: block; width: 100%; aspect-ratio: 1; border-radius: 9px; background: rgba(255, 255, 255, .05); box-shadow: 0 0 0 2px color-mix(in srgb, var(--rc) 70%, transparent); }
+.cga em { border: 1px dashed var(--line2); box-shadow: none; }
+.cg-top { aspect-ratio: 16 / 9; }
+@media (max-width: 520px) { .cg-body .row.between { flex-direction: column; align-items: flex-start; gap: 2px !important; } .cg-name { font-size: .95rem; } }
