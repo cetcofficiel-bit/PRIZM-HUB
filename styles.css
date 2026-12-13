@@ -982,3 +982,4 @@ body.fs-edit #toast-root { bottom: calc(90px + var(--safe-b)); }
 .st-map { text-align: left; }
 .st-map.empty { color: var(--muted); }
 .st-map.empty .st-thumb { opacity: .55; }
+.auth-error { margin: 4px 0 14px; padding: 12px 14px; border-radius: 12px; background: rgba(231, 154, 154, .12); border: 1px solid rgba(231, 154, 154, .4); color: #f2c2c2; font-size: .88rem; line-height: 1.4; text-align: left; }

@@ -286,7 +286,19 @@ function celebrate(fromEl) {
   haptic([20, 40, 20]);
 }
 
+// Erreur renvoyée par Discord / Supabase après la connexion (dans l'adresse)
+function readAuthError() {
+  const q = new URLSearchParams(location.search), h = new URLSearchParams(location.hash.replace(/^#/, ""));
+  const d = q.get("error_description") || h.get("error_description");
+  if (!d) return;
+  S.authError = /email/i.test(d)
+    ? "Ton compte Discord n'a pas d'adresse e-mail vérifiée. Ajoute ou confirme ton e-mail dans Discord (Paramètres → Mon compte), puis réessaie."
+    : /access_denied|denied/i.test(q.get("error") || h.get("error") || "") ? "Connexion annulée." : `Connexion impossible : ${d}`;
+  history.replaceState(null, "", location.pathname);
+}
+
 async function boot() {
+  readAuthError();
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
   window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); S.installPrompt = e; });
   window.addEventListener("hashchange", () => { if (S.me) route(); });
@@ -407,6 +419,7 @@ function renderLogin() {
   $("#app").innerHTML = `<div class="auth"><div class="auth-card">
     <span class="logo-chrome" role="img" aria-label="PRIZM"></span>
     <div class="hub">Hub</div>
+    ${S.authError ? `<div class="auth-error">${esc(S.authError)}</div>` : ""}
     <button class="btn block discord-btn" id="login">Se connecter avec Discord</button>
   </div></div>`;
   $("#login").onclick = () => act(async () => {
