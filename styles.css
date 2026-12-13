@@ -1281,3 +1281,9 @@ div.pb-embed { margin: 10px 0; user-select: none; }
 body.capture .topbar, body.capture nav.tabs, body.capture .st-nav, body.capture .cmp-actions, body.capture .page-head .btn.icon, body.capture #toast-root { display: none !important; }
 body.capture main { padding-top: 16px; }
 body.capture .cmp-grid { gap: 8px; }
+.tag-pick { display: flex; flex-wrap: wrap; gap: 8px; }
+.tp { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--sc) 40%, transparent); background: transparent; color: var(--sc); font: inherit; font-size: .88rem; font-weight: 700; cursor: pointer; }
+.tp .i { width: 14px; height: 14px; stroke-width: 3; }
+.tp.on { background: color-mix(in srgb, var(--sc) 20%, transparent); border-color: var(--sc); }
+.tags-card { margin-top: 12px; }
+.tags-card .style-chip { font-size: .8rem; padding: 4px 11px; }

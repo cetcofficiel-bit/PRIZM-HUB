@@ -1630,11 +1630,11 @@ async function pageCompoEdit(el, id, preMap) {
     while (slots.length < 5) slots.push({ agent: null, member: null });
     S.compDraft = { key, id: c?.id || null, stamp: c?.updated_at, dirty: false, status: c ? "saved" : "new",
       map: c ? (c.map || null) : (MAPS.includes(preMap) ? preMap : null),
-      name: c?.name || "", notes: c?.notes || "", slots, active: 0, role: null, q: "", undo: [], redo: [] };
+      name: c?.name || "", notes: c?.notes || "", tags: [...(c?.tags || [])], slots, active: 0, role: null, q: "", undo: [], redo: [] };
   }
   const D = S.compDraft;
-  const snap = () => JSON.stringify({ map: D.map, name: D.name, notes: D.notes, slots: D.slots });
-  const restore = (j) => { const o = JSON.parse(j); D.map = o.map; D.name = o.name; D.notes = o.notes; D.slots = o.slots; };
+  const snap = () => JSON.stringify({ map: D.map, name: D.name, notes: D.notes, slots: D.slots, tags: D.tags });
+  const restore = (j) => { const o = JSON.parse(j); D.map = o.map; D.name = o.name; D.notes = o.notes; D.slots = o.slots; D.tags = o.tags || []; };
   // Chaque changement : historique (annuler) + sauvegarde auto
   const change = (fn, rerender = true) => { D.undo.push(snap()); if (D.undo.length > 60) D.undo.shift(); D.redo = []; fn(); save(); if (rerender) paint(); };
   let timer = null;
@@ -1642,7 +1642,7 @@ async function pageCompoEdit(el, id, preMap) {
   const flush = async () => {
     clearTimeout(timer); timer = null;
     if (!D.dirty) return;
-    const row = { map: D.map, name: D.name.trim() || null, notes: D.notes.trim() || null, slots: D.slots.map((x) => ({ agent: x.agent || null, member: x.member || null })) };
+    const row = { map: D.map, name: D.name.trim() || null, notes: D.notes.trim() || null, tags: D.tags, slots: D.slots.map((x) => ({ agent: x.agent || null, member: x.member || null })) };
     D.dirty = false; S.quietUntil = Date.now() + 2500;
     try {
       if (D.id) { const r = ok(await sb.from("ph_comps").update(row).eq("id", D.id).select("updated_at").single()); D.stamp = r.updated_at; }
@@ -1718,7 +1718,8 @@ async function pageCompoEdit(el, id, preMap) {
         <button class="btn sm ghost" id="clear">${icon("trash")} Tout vider</button>
       </div>
 
-      ${compAnalysisHTML({ map: D.map, slots: D.slots }, A)}
+      <div class="card tags-card"><div class="card-title"><h2>Étiquettes</h2><button class="btn sm" id="ctags">${icon(D.tags.length ? "edit" : "plus")} ${D.tags.length ? "Modifier" : "Ajouter"}</button></div>
+        ${D.tags.length ? `<div class="style-tags">${D.tags.map((t) => tagChip(t)).join("")}</div>` : `<div class="small muted">Agressive, Retake, Anti-éco… c'est vous qui décidez.</div>`}</div>
       <div class="card palette">
         <div class="pal-head">
           <div class="pal-for">${who ? `${avatar(who, "xs")}<span class="ellipsis">${esc(who.display_name)}</span>` : `<span class="muted">Case ${D.active + 1}</span>`}</div>
@@ -1782,6 +1783,7 @@ async function pageCompoEdit(el, id, preMap) {
       change(() => { n = autoFill(D.slots, stats, D.map); });
       haptic(14); toast(n ? `${n} agent${n > 1 ? "s" : ""} placé${n > 1 ? "s" : ""}` : "Pas assez de parties", !n);
     };
+    $("#ctags", el).onclick = () => openTagPicker(D.tags, [...new Set(comps.flatMap((x) => x.tags || []))], (tags) => change(() => { D.tags = tags; }));
     $("#clear", el).onclick = () => change(() => { D.slots.forEach((x) => { x.agent = null; x.member = null; }); D.active = 0; });
     $("#more", el)?.addEventListener("click", async () => {
       const pages = await sb.from("ph_playbook").select("id,title").contains("refs", [{ kind: "compo", id: D.id }]).then(ok).catch(() => []);
@@ -1796,7 +1798,7 @@ async function pageCompoEdit(el, id, preMap) {
       $("#mcmp", box).onclick = async () => { close(); await flush(); openComparePicker([D.id]); };
       $("#mdup", box).onclick = () => act(async () => {
         await flush();
-        const n = ok(await sb.from("ph_comps").insert({ map: D.map, name: `${D.name || D.map || "Compo"} (copie)`.slice(0, 60), notes: D.notes || null, slots: D.slots }).select("id").single());
+        const n = ok(await sb.from("ph_comps").insert({ map: D.map, name: `${D.name || D.map || "Compo"} (copie)`.slice(0, 60), notes: D.notes || null, tags: D.tags, slots: D.slots }).select("id").single());
         close(); S.compDraft = null; location.hash = `#/compo/${n.id}`;
       }, "Compo dupliquée");
       $("#mdel", box).onclick = () => { close(); confirmModal("Supprimer cette compo ?", D.name || D.map || "", "Supprimer", async () => {
@@ -2600,6 +2602,8 @@ async function pageComposGrid(el) {
   const filled = (c) => (c.slots || []).filter((x) => x.agent).length;
   const byMap = Object.fromEntries(MAPS.map((m) => [m, comps.filter((c) => c.map === m).sort((a, b) => filled(b) - filled(a) || (b.updated_at || "").localeCompare(a.updated_at || ""))]));
   const complete = MAPS.filter((m) => byMap[m].some((c) => filled(c) === 5)).length;
+  const allTags = [...new Set(comps.flatMap((c) => c.tags || []))].sort((a, b) => a.localeCompare(b));
+  if (S.cgStyle && !allTags.includes(S.cgStyle)) S.cgStyle = null;
 
   el.innerHTML = `${stratsNav("compos")}
     <div class="page-head row between"><h1>Compos</h1><div class="row" style="gap:8px">${comps.length > 1 ? `<button class="btn sm" id="cgCmp">${icon("columns")} Comparer</button>` : ""}<a class="btn primary sm" href="#/compo/new">${icon("plus")} Compo</a></div></div>
@@ -2607,16 +2611,16 @@ async function pageComposGrid(el) {
     <div class="cg-filters">
       <label class="st-search">${icon("search")}<input id="cgq" placeholder="Chercher une map" value="${esc(S.cgQ)}" autocomplete="off"></label>
       <div class="seg sm"><button data-cgf="all" class="${S.cgFilter === "all" ? "on" : ""}">Toutes</button><button data-cgf="with" class="${S.cgFilter === "with" ? "on" : ""}">Avec compo</button><button data-cgf="without" class="${S.cgFilter === "without" ? "on" : ""}">Sans compo</button></div>
-      <div class="cg-stylefilter"><button data-cgs="" class="${!S.cgStyle ? "on" : ""}">Tous styles</button>${COMP_TAGS.map((st) => `<button data-cgs="${st.key}" class="${S.cgStyle === st.key ? "on" : ""}" style="--sc:${st.color}">${icon(st.icon)}${st.label}</button>`).join("")}</div>
+      ${allTags.length ? `<div class="cg-stylefilter"><button data-cgs="" class="${!S.cgStyle ? "on" : ""}">Toutes étiquettes</button>${allTags.map((t) => `<button data-cgs="${esc(t)}" class="${S.cgStyle === t ? "on" : ""}" style="--sc:${tagColor(t)}"><i class="rdot" style="--rc:${tagColor(t)}"></i>${esc(t)}</button>`).join("")}</div>` : ""}
     </div>
     <div class="cg-grid" id="cgGrid"></div>`;
 
   const draw = () => {
     const q = S.cgQ.trim().toLowerCase();
-    const hasStyle = (c) => !S.cgStyle || compAnalysis(c, A).tags?.some((t) => t.key === S.cgStyle);
+    const hasStyle = (c) => !S.cgStyle || (c.tags || []).includes(S.cgStyle);
     const maps = MAPS.filter((m) => (!q || m.toLowerCase().includes(q)) && (S.cgFilter === "all" || (S.cgFilter === "with" ? byMap[m].length : !byMap[m].length)) && (!S.cgStyle || byMap[m].some(hasStyle)));
     const free = comps.filter((c) => !c.map && (!q || (c.name || "compo").toLowerCase().includes(q)) && S.cgFilter !== "without" && hasStyle(c));
-    const styleRow = (c) => { const an = compAnalysis(c, A); return an.ready ? `<div class="cg-styles">${profileChip(an)}${an.tags.filter((t) => t.key !== "agro" && t.key !== "def").slice(0, 2).map((t) => styleChip(t)).join("")}</div>` : ""; };
+    const styleRow = (c) => compTagsHTML(c);
     $("#cgGrid", el).innerHTML = `<a class="cg-card cg-add" href="#/compo/new"><span class="cg-plus">${icon("plus")}</span><b>Ajouter une compo</b><span class="tiny muted">Avec ou sans map</span></a>
       ${free.map((c) => { const n = filled(c), slots = [0, 1, 2, 3, 4].map((i) => (c.slots || [])[i] || {});
         return `<a class="cg-card" href="#/compo/${c.id}">
@@ -2954,86 +2958,28 @@ async function addToPlaybook(kind, refId, label) {
 // entry : entrée / créer l'espace · flash : aveugler · smoke : nombre de smokes · wall : murs
 // deny : bloquer une zone (molly, slow…) · info : repérer · hold : tenir un site · post : post-plant à distance
 // retake : reprendre un site · lurk : surveiller un flanc
-const AGENT_TRAITS = {
-  // agr : agressivité de -3 (très défensif) à +3 (très agressif)
-  jett: { agr: 3, entry: 3, smoke: 1 }, raze: { agr: 3, entry: 3, deny: 2, post: 1 }, neon: { agr: 3, entry: 3, wall: 2 },
-  waylay: { agr: 3, entry: 3, deny: 1 }, phoenix: { agr: 2, entry: 2, flash: 2, wall: 1, deny: 1 }, reyna: { agr: 2, entry: 2, flash: 1 },
-  yoru: { agr: 2, entry: 2, flash: 2, info: 1, lurk: 2 }, iso: { agr: 2, entry: 2, wall: 1 },
-  breach: { agr: 2, flash: 3, entry: 1, retake: 2, deny: 1, post: 1 }, "kay/o": { agr: 2, flash: 2, info: 1, retake: 1 },
-  skye: { agr: 1, flash: 2, info: 2, retake: 1 }, gekko: { agr: 1, flash: 2, deny: 2, retake: 2, post: 1 },
-  sova: { agr: 0, info: 3, post: 2, deny: 1, retake: 1 }, fade: { agr: 0, info: 3, retake: 2, deny: 1 }, tejo: { agr: 0, info: 1, post: 2, retake: 2, deny: 1 },
-  omen: { agr: 1, smoke: 2, flash: 1, lurk: 1 }, clove: { agr: 2, smoke: 2, entry: 1, deny: 1 }, harbor: { agr: 1, wall: 3, smoke: 1, retake: 1 },
-  brimstone: { agr: 0, smoke: 3, post: 3, deny: 1 }, astra: { agr: 0, smoke: 3, deny: 1, wall: 1, hold: 1 }, miks: { agr: 0, smoke: 2, deny: 1, retake: 1 },
-  viper: { agr: -1, smoke: 1, wall: 2, deny: 2, post: 3, hold: 2 },
-  chamber: { agr: -1, hold: 2, lurk: 2, deny: 1 }, sage: { agr: -2, wall: 2, deny: 2, hold: 2, retake: 1 }, cypher: { agr: -2, hold: 2, info: 2, lurk: 3 },
-  vyse: { agr: -2, hold: 2, deny: 2, wall: 1, flash: 1, retake: 1 }, veto: { agr: -2, hold: 2, deny: 1 },
-  killjoy: { agr: -3, hold: 3, deny: 2, info: 1, post: 2, retake: 2 }, deadlock: { agr: -3, hold: 2, wall: 2, deny: 1, retake: 1 },
-};
-// Agent pas dans la table (nouvel agent) : valeurs moyennes de son rôle
-const ROLE_TRAITS = { Duelist: { agr: 2, entry: 2 }, Initiator: { agr: 1, info: 1, flash: 1, retake: 1 }, Controller: { agr: 0, smoke: 2, deny: 1 }, Sentinel: { agr: -2, hold: 2, deny: 1 } };
-
-// Étiquettes à seuils fixes : une étiquette = une vraie raison, lisible
-const COMP_TAGS = [
-  { key: "agro", label: "Agressive", color: "var(--atk)", icon: "swords" },
-  { key: "flash", label: "Exec à flashs", color: "#f0b35a", icon: "spark" },
-  { key: "def", label: "Défensive", color: "var(--def)", icon: "shield" },
-  { key: "zone", label: "Prise de zone", color: "#a99cf0", icon: "layers" },
-  { key: "info", label: "Info", color: "#8fd6b0", icon: "eye" },
-  { key: "lurk", label: "Flancs / lurk", color: "#c8b6f5", icon: "user" },
-  { key: "post", label: "Post-plant", color: "#e8c97a", icon: "target" },
-  { key: "retake", label: "Retake", color: "#7fd3e8", icon: "refresh" },
-];
-const PROFILE = (v) => v >= 7 ? ["Très agressive", "var(--atk)"] : v >= 3 ? ["Agressive", "var(--atk)"] : v <= -6 ? ["Très défensive", "var(--def)"] : v <= -2 ? ["Défensive", "var(--def)"] : ["Équilibrée", "#c9ccd1"];
-
-function compAnalysis(c, A) {
-  const agents = (c.slots || []).map((x) => x.agent).filter(Boolean);
-  if (agents.length < 3) return { ready: false, tags: [], notes: [] };
-  const T = (n) => AGENT_TRAITS[n.toLowerCase()] || ROLE_TRAITS[agentOf(A, n).role] || {};
-  const sum = (k) => agents.reduce((a, n) => a + (T(n)[k] || 0), 0);
-  const by = (k, min = 1) => agents.filter((n) => (T(n)[k] || 0) >= min);
-  const roles = agents.map((n) => agentOf(A, n).role), count = (r) => roles.filter((x) => x === r).length;
-  const duel = agents.filter((n) => agentOf(A, n).role === "Duelist"), sent = agents.filter((n) => agentOf(A, n).role === "Sentinel"), ctrl = agents.filter((n) => agentOf(A, n).role === "Controller");
-  const list = (a) => a.join(", ");
-
-  const agr = sum("agr") + (duel.length >= 2 ? 2 : 0) - (sent.length >= 2 ? 2 : 0);
-  const [plabel, pcolor] = PROFILE(agr);
-  const tags = [];
-  const add = (key, why) => tags.push({ ...COMP_TAGS.find((t) => t.key === key), why });
-  if (duel.length >= 2 || sum("entry") >= 5 || agr >= 3) add("agro", duel.length >= 2 ? `${duel.length} duellistes : ${list(duel)}` : `Entrées : ${list(by("entry", 2))}`);
-  if (sum("flash") >= 4) add("flash", `Flashs : ${list(by("flash"))}`);
-  if (sent.length >= 2 || sum("hold") >= 5 || agr <= -2) add("def", sent.length >= 2 ? `${sent.length} sentinelles : ${list(sent)}` : `Tenue de site : ${list(by("hold", 2))}`);
-  if (ctrl.length >= 2 || sum("smoke") >= 4 || sum("wall") >= 3) add("zone", ctrl.length >= 2 ? `${ctrl.length} contrôleurs : ${list(ctrl)}` : `Smokes et murs : ${list([...new Set([...by("smoke"), ...by("wall")])])}`);
-  if (sum("info") >= 5) add("info", `Info : ${list(by("info", 2))}`);
-  if (sum("lurk") >= 4) add("lurk", `Flancs : ${list(by("lurk", 2))}`);
-  if (sum("post") >= 5) add("post", `Post-plant : ${list(by("post", 2))}`);
-  if (sum("retake") >= 5) add("retake", `Retake : ${list(by("retake", 2))}`);
-
-  const notes = [];
-  if (agents.length === 5) {
-    if (!count("Controller")) notes.push("Sans contrôleur");
-    if (!count("Sentinel")) notes.push("Sans sentinelle");
-    if (!count("Initiator")) notes.push("Sans initiateur");
-    if (!count("Duelist")) notes.push("Sans duelliste");
-  }
-  // jauge : de -12 (très défensive) à +12 (très agressive)
-  return { ready: true, partial: agents.length < 5, agr, profile: { label: plabel, color: pcolor, pct: Math.round((Math.max(-12, Math.min(12, agr)) + 12) / 24 * 100) },
-    tags, notes, counts: { smoke: sum("smoke"), flash: sum("flash"), entry: sum("entry"), info: sum("info") } };
-}
-
-const styleChip = (s) => `<span class="style-chip" style="--sc:${s.color}" title="${esc(s.why || "")}">${icon(s.icon)}${s.label}</span>`;
-const profileChip = (an) => `<span class="style-chip profile" style="--sc:${an.profile.color}">${icon(an.agr >= 3 ? "swords" : an.agr <= -2 ? "shield" : "columns")}${an.profile.label}</span>`;
-
-function compAnalysisHTML(c, A) {
-  const an = compAnalysis(c, A);
-  if (!an.ready) return `<div class="card an-card"><div class="card-title"><h2>Style</h2></div><div class="small muted">Place au moins 3 agents pour voir le style de la compo.</div></div>`;
-  return `<div class="card an-card">
-    <div class="card-title"><h2>Style</h2>${an.partial ? '<span class="tiny dim">compo incomplète</span>' : ""}</div>
-    <div class="an-gauge"><span class="an-gl">Défensive</span><span class="an-track"><i style="left:${an.profile.pct}%;--sc:${an.profile.color}"></i></span><span class="an-gl">Agressive</span></div>
-    <div class="an-profile" style="color:${an.profile.color}">${an.profile.label}</div>
-    ${an.tags.length ? `<div class="an-tags">${an.tags.map((t) => `<div class="an-tag" style="--sc:${t.color}">${icon(t.icon)}<b>${t.label}</b><span>${esc(t.why)}</span></div>`).join("")}</div>` : ""}
-    ${an.notes.length ? `<div class="style-tags" style="margin-top:10px">${an.notes.map((n) => `<span class="note-chip">${n}</span>`).join("")}</div>` : ""}
-    <div class="an-counts"><span>${an.counts.entry} entrées</span><span>${an.counts.flash} flashs</span><span>${an.counts.smoke} smokes</span><span>${an.counts.info} info</span></div>
-  </div>`;
+// Étiquettes choisies par l'équipe (pas de calcul automatique)
+const TAG_COLORS = ["#f08a6c", "#7fb2f0", "#8fd6b0", "#a99cf0", "#e8c97a", "#7fd3e8", "#f5a3c7", "#c9ccd1"];
+const TAG_SUGGEST = ["Agressive", "Défensive", "Rush", "Contrôle de map", "Retake", "Lurk", "Anti-éco", "Pistol"];
+const tagColor = (t) => { let h = 0; for (const ch of t.toLowerCase()) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return TAG_COLORS[h % TAG_COLORS.length]; };
+const tagChip = (t, extra = "") => `<span class="style-chip" style="--sc:${tagColor(t)}" ${extra}>${esc(t)}</span>`;
+const compTagsHTML = (c) => (c.tags || []).length ? `<div class="cg-styles">${c.tags.map((t) => tagChip(t)).join("")}</div>` : "";
+// Choisir les étiquettes d'une compo : celles déjà utilisées par l'équipe + en créer une
+function openTagPicker(current, allTags, onDone) {
+  const sel = new Set(current);
+  const pool = [...new Set([...allTags, ...current, ...(allTags.length ? [] : TAG_SUGGEST)])];
+  openModal("Étiquettes", `<div class="tag-pick" id="tp"></div>
+    <div class="row" style="gap:8px;margin-top:12px"><input class="input" id="tnew" maxlength="24" placeholder="Nouvelle étiquette" style="flex:1" autocomplete="off"><button class="btn" id="tadd">${icon("plus")}</button></div>
+    <button class="btn primary block" id="tok" style="margin-top:14px">Valider</button>`, (box, close) => {
+    const draw = () => {
+      $("#tp", box).innerHTML = pool.map((t) => `<button class="tp ${sel.has(t) ? "on" : ""}" data-tg="${esc(t)}" style="--sc:${tagColor(t)}">${sel.has(t) ? icon("check") : ""}${esc(t)}</button>`).join("") || '<span class="small muted">Crée ta première étiquette ci-dessous.</span>';
+      $$("[data-tg]", box).forEach((b) => b.onclick = () => { const t = b.dataset.tg; if (sel.has(t)) sel.delete(t); else { if (sel.size >= 8) return toast("8 étiquettes au maximum", true); sel.add(t); } haptic(8); draw(); });
+    };
+    const add = () => { const v = $("#tnew", box).value.trim().replace(/\s+/g, " "); if (!v) return; if (!pool.some((t) => t.toLowerCase() === v.toLowerCase())) pool.push(v); const t = pool.find((x) => x.toLowerCase() === v.toLowerCase()); if (sel.size < 8) sel.add(t); $("#tnew", box).value = ""; draw(); };
+    $("#tadd", box).onclick = add; $("#tnew", box).onkeydown = (e) => { if (e.key === "Enter") add(); };
+    $("#tok", box).onclick = () => { close(); onDone([...sel]); };
+    draw();
+  });
 }
 
 // ============================================================
@@ -3091,7 +3037,7 @@ async function pageCompare(el, ids) {
       const f = facts[i];
       return `<div class="cmp-col">
         <a class="cmp-head" href="#/compo/${c.id}" ${c.map ? mapBgHD(A, c.map, 600) : ""}><b class="ellipsis">${esc(c.name || c.map || "Compo")}</b><span>${esc(c.map || "Sans map")}</span></a>
-        ${(() => { const an = compAnalysis(c, A); return an.ready ? `<div class="style-tags">${profileChip(an)}${an.tags.filter((t) => t.key !== "agro" && t.key !== "def").map((t) => styleChip(t)).join("")}${an.notes.map((n) => `<span class="note-chip">${n}</span>`).join("")}</div>` : ""; })()}
+        ${(c.tags || []).length ? `<div class="style-tags">${c.tags.map((t) => tagChip(t)).join("")}</div>` : ""}
         <div class="cmp-roles">${ROLE_KEYS.map((r) => `<span style="--rc:${ROLE_COLOR[r]}" class="${f.roles[r] ? "" : "zero"}" title="${ROLE_FR[r]}">${roleIcon(A, r, "tint")}${f.roles[r]}</span>`).join("")}</div>
         <div class="cmp-slots">${f.slots.map((x, j) => {
           const a = agentOf(A, x.agent), m = x.member ? member(x.member) : null, p = f.per[j], uniq = x.agent && !common.includes(x.agent);
@@ -3131,8 +3077,6 @@ async function exportCompareImage(list, facts, A, common) {
   const G = {};
   await Promise.all([
     ...ROLE_KEYS.map(async (r) => { G[`r:${r}`] = await iconImg(ROLE_GLYPH[r], ROLE_COLOR[r]); }),
-    ...COMP_TAGS.map(async (t) => { G[`t:${t.key}`] = await iconImg(t.icon, css(t.color)); }),
-    (async () => { G["p:agr"] = await iconImg("swords", css("var(--atk)")); G["p:def"] = await iconImg("shield", css("var(--def)")); G["p:eq"] = await iconImg("columns", "#c9ccd1"); })(),
   ]);
   const ic = (k, x, y, sz) => { if (G[k]) g.drawImage(G[k], x, y, sz, sz); };
   g.fillStyle = "#08090b"; g.fillRect(0, 0, W, H);
@@ -3146,25 +3090,18 @@ async function exportCompareImage(list, facts, A, common) {
     rr(40, y, W - 80, rowH - 20, 22); g.fillStyle = "#121418"; g.fill(); g.strokeStyle = "rgba(255,255,255,.10)"; g.lineWidth = 1.5; g.stroke();
     g.fillStyle = "#f4f4f4"; g.font = font(800, 30); g.fillText((c.name || c.map || "Compo").slice(0, 22), 72, y + 54);
     g.fillStyle = "#8a8f96"; g.font = font(700, 15); g.fillText((c.map || "Sans map").toUpperCase(), 72, y + 80);
-    const an = compAnalysis(c, A);
     let ly = y + 112;
-    if (an.ready) {
-      // profil + jauge défensive ↔ agressive
-      ic(an.agr >= 3 ? "p:agr" : an.agr <= -2 ? "p:def" : "p:eq", 72, ly - 18, 22);
-      g.fillStyle = css(an.profile.color); g.font = font(800, 20); g.fillText(an.profile.label, 100, ly);
-      rr(72, ly + 10, 250, 6, 3); g.fillStyle = "rgba(255,255,255,.1)"; g.fill();
-      g.fillStyle = css(an.profile.color); g.beginPath(); g.arc(72 + 250 * an.profile.pct / 100, ly + 13, 7, 0, 7); g.fill();
-      // étiquettes en pastilles
-      let tx = 72, ty = ly + 30;
-      an.tags.filter((t) => t.key !== "agro" && t.key !== "def").slice(0, 3).forEach((t) => {
-        g.font = font(700, 14); const w = g.measureText(t.label).width + 40;
+    // étiquettes de l'équipe en pastilles
+    if ((c.tags || []).length) {
+      let tx = 72, ty = ly - 18;
+      c.tags.slice(0, 6).forEach((t) => {
+        g.font = font(700, 14); const w = g.measureText(t).width + 22;
         if (tx + w > 350) { tx = 72; ty += 30; }
-        const col = css(t.color);
+        const col = tagColor(t);
         rr(tx, ty, w, 24, 12); g.fillStyle = col + "26"; g.fill(); g.strokeStyle = col + "80"; g.lineWidth = 1; g.stroke();
-        ic(`t:${t.key}`, tx + 8, ty + 5, 14);
-        g.fillStyle = col; g.fillText(t.label, tx + 28, ty + 17); tx += w + 6;
+        g.fillStyle = col; g.fillText(t, tx + 11, ty + 17); tx += w + 6;
       });
-      ly = ty + 46;
+      ly = ty + 56;
     }
     let rx = 72; ROLE_KEYS.forEach((r) => { g.globalAlpha = f.roles[r] ? 1 : .35; ic(`r:${r}`, rx, ly - 17, 18); g.globalAlpha = 1; g.fillStyle = f.roles[r] ? "#e8e8e8" : "#555"; g.font = font(700, 17); g.fillText(String(f.roles[r]), rx + 22, ly); rx += 50; });
     if (f.games) { g.fillStyle = "#8a8f96"; g.font = font(600, 15); g.fillText(`Expérience : ${f.games} partie${f.games > 1 ? "s" : ""} · ${f.wr}%`, 72 + 200, ly); }
