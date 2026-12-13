@@ -2967,7 +2967,8 @@ const compTagsHTML = (c) => (c.tags || []).length ? `<div class="cg-styles">${c.
 // Choisir les étiquettes d'une compo : celles déjà utilisées par l'équipe + en créer une
 function openTagPicker(current, allTags, onDone) {
   const sel = new Set(current);
-  const pool = [...new Set([...allTags, ...current, ...(allTags.length ? [] : TAG_SUGGEST)])];
+  // étiquettes déjà utilisées par l'équipe d'abord, puis les suggestions (toujours proposées)
+  const pool = [...new Set([...current, ...allTags, ...TAG_SUGGEST.filter((t) => !allTags.some((x) => x.toLowerCase() === t.toLowerCase()))])];
   openModal("Étiquettes", `<div class="tag-pick" id="tp"></div>
     <div class="row" style="gap:8px;margin-top:12px"><input class="input" id="tnew" maxlength="24" placeholder="Nouvelle étiquette" style="flex:1" autocomplete="off"><button class="btn" id="tadd">${icon("plus")}</button></div>
     <button class="btn primary block" id="tok" style="margin-top:14px">Valider</button>`, (box, close) => {
