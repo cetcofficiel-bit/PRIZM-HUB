@@ -67,6 +67,8 @@ const I = {
   undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
   redo: '<path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>',
   dots: '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
+  columns: '<rect x="3.5" y="4.5" width="7" height="15" rx="2"/><rect x="13.5" y="4.5" width="7" height="15" rx="2"/>',
+  download: '<path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/>',
   play: '<path d="M8 5.5v13l10.5-6.5z" fill="currentColor" stroke="none"/>',
   pause: '<path d="M8 5v14M16 5v14"/>',
   eraser: '<path d="m4 15 9-9a2 2 0 0 1 3 0l3 3a2 2 0 0 1 0 3l-7 7H8z"/><path d="M8 19h12M9 10l6 6"/>',
@@ -514,6 +516,7 @@ const ROUTES = [
   [/^#\/equipe$/, (el) => pageEquipe(el)],
   [/^#\/strats$/, (el) => pageStratsHome(el)],
   [/^#\/compos$/, (el) => pageComposGrid(el)],
+  [/^#\/compos\/compare\?ids=([\w,-]*)$/, (el, m) => pageCompare(el, m[1].split(",").filter(Boolean))],
   [/^#\/playbook$/, (el) => pagePlaybook(el)],
   [/^#\/playbook\/(new|[\w-]+)(?:\?cat=([^&]+))?$/, (el, m) => pagePlaybookEdit(el, m[1], m[2])],
   [/^#\/strats\/(\w+)(\?compos)?$/, (el, m) => pageStratsHome(el, m[1], m[2] ? "compos" : "strats")],
@@ -1578,9 +1581,10 @@ function compMiniHTML(c, A) {
 }
 
 // Choix de map : grille d'images
-function openMapSheet(current, counts, onPick, withAll = false) {
+function openMapSheet(current, counts, onPick, withAll = false, noneLabel = null) {
   return getAssetsThen((A) => openModal("Map", `<div class="map-sheet">
     ${withAll ? `<button class="ms-tile all ${!current ? "on" : ""}" data-pick=""><b>Toutes</b>${counts ? `<i>${Object.values(counts).reduce((a, b) => a + b, 0)}</i>` : ""}</button>` : ""}
+    ${noneLabel ? `<button class="ms-tile all ${!current ? "on" : ""}" data-pick=""><b>${noneLabel}</b></button>` : ""}
     ${MAPS.map((m) => `<button class="ms-tile ${current === m ? "on" : ""}" data-pick="${m}" ${mapBgHD(A, m, 480)}><b>${m}</b>${counts?.[m] ? `<i>${counts[m]}</i>` : ""}</button>`).join("")}
   </div>`, (box, close) => {
     $$("[data-pick]", box).forEach((b) => b.onclick = () => { haptic(10); close(); onPick(b.dataset.pick || null); });
@@ -1599,7 +1603,7 @@ async function pageCompoEdit(el, id, preMap) {
     const slots = (c?.slots || []).map((x) => ({ agent: x.agent || null, member: x.member || null }));
     while (slots.length < 5) slots.push({ agent: null, member: null });
     S.compDraft = { key, id: c?.id || null, stamp: c?.updated_at, dirty: false, status: c ? "saved" : "new",
-      map: c?.map || (MAPS.includes(preMap) ? preMap : MAPS[0]),
+      map: c ? (c.map || null) : (MAPS.includes(preMap) ? preMap : null),
       name: c?.name || "", notes: c?.notes || "", slots, active: 0, role: null, q: "", undo: [], redo: [] };
   }
   const D = S.compDraft;
@@ -1673,7 +1677,7 @@ async function pageCompoEdit(el, id, preMap) {
     el.innerHTML = `
       <div class="ce-bar">
         <a class="btn icon ghost" href="#/compos" aria-label="Compos">${icon("back")}</a>
-        <button class="map-chip" id="cmap" ${mapBgHD(A, D.map, 480)}><b>${D.map}</b>${icon("chevron")}</button>
+        <button class="map-chip ${D.map ? "" : "nomap"}" id="cmap" ${mapBgHD(A, D.map, 480)}><b>${D.map || "Sans map"}</b>${icon("chevron")}</button>
         <span class="grow"></span>
         <span id="cstatus" class="save-dot"></span>
         <button class="btn icon ghost" id="undo" ${D.undo.length ? "" : "disabled"} title="Annuler (Ctrl+Z)">${icon("undo")}</button>
@@ -1738,7 +1742,7 @@ async function pageCompoEdit(el, id, preMap) {
   };
 
   function bind() {
-    $("#cmap", el).onclick = () => openMapSheet(D.map, null, (m) => { if (m && m !== D.map) change(() => { D.map = m; }); });
+    $("#cmap", el).onclick = () => openMapSheet(D.map, null, (m) => { if (m !== D.map) change(() => { D.map = m || null; }); }, false, "Sans map");
     $("#cname", el).oninput = (ev) => { if (!D.typing) { D.undo.push(snap()); D.redo = []; D.typing = true; } D.name = ev.target.value; save(); };
     $("#cname", el).onblur = () => { D.typing = false; };
     $("#cnotes", el).oninput = (ev) => { if (!D.typing) { D.undo.push(snap()); D.redo = []; D.typing = true; } D.notes = ev.target.value; save(); };
@@ -1754,19 +1758,21 @@ async function pageCompoEdit(el, id, preMap) {
     $("#clear", el).onclick = () => change(() => { D.slots.forEach((x) => { x.agent = null; x.member = null; }); D.active = 0; });
     $("#more", el)?.addEventListener("click", async () => {
       const pages = await sb.from("ph_playbook").select("id,title").contains("refs", [{ kind: "compo", id: D.id }]).then(ok).catch(() => []);
-      openModal(D.name || D.map, `<div class="pp-list">
+      openModal(D.name || D.map || "Compo", `<div class="pp-list">
+        <button class="pp" id="mcmp">${icon("columns")}<span class="grow">Comparer avec…</span></button>
         <button class="pp" id="mpb">${icon("book")}<span class="grow">Ajouter au playbook</span></button>
         <button class="pp" id="mdup">${icon("copy")}<span class="grow">Dupliquer</span></button>
         <button class="pp danger" id="mdel">${icon("trash")}<span class="grow">Supprimer</span></button></div>
         ${pages.length ? `<div class="pn-label">Dans le playbook</div>${pages.map((p) => `<a class="pb-backlink" href="#/playbook/${p.id}">${icon("book")}<span class="ellipsis">${esc(p.title || "Sans titre")}</span></a>`).join("")}` : ""}`, (box, close) => {
       $$(".pb-backlink", box).forEach((x) => x.addEventListener("click", close));
-      $("#mpb", box).onclick = async () => { close(); await flush(); addToPlaybook("compo", D.id, D.name || `Compo ${D.map}`); };
+      $("#mpb", box).onclick = async () => { close(); await flush(); addToPlaybook("compo", D.id, D.name || `Compo ${D.map || "sans map"}`); };
+      $("#mcmp", box).onclick = async () => { close(); await flush(); openComparePicker([D.id]); };
       $("#mdup", box).onclick = () => act(async () => {
         await flush();
-        const n = ok(await sb.from("ph_comps").insert({ map: D.map, name: `${D.name || D.map} (copie)`.slice(0, 60), notes: D.notes || null, slots: D.slots }).select("id").single());
+        const n = ok(await sb.from("ph_comps").insert({ map: D.map, name: `${D.name || D.map || "Compo"} (copie)`.slice(0, 60), notes: D.notes || null, slots: D.slots }).select("id").single());
         close(); S.compDraft = null; location.hash = `#/compo/${n.id}`;
       }, "Compo dupliquée");
-      $("#mdel", box).onclick = () => { close(); confirmModal("Supprimer cette compo ?", D.name || D.map, "Supprimer", async () => {
+      $("#mdel", box).onclick = () => { close(); confirmModal("Supprimer cette compo ?", D.name || D.map || "", "Supprimer", async () => {
         clearTimeout(timer); D.dirty = false; S.editFlush = null;
         ok(await sb.from("ph_comps").delete().eq("id", D.id));
         S.compDraft = null; toast("Compo supprimée"); location.hash = "#/compos";
@@ -2131,7 +2137,7 @@ async function pageStratEdit(el, id, preMap) {
     if (D.panel === "info") {
       const c = comp();
       return `<div class="pn-head"><b>Infos</b><button class="btn icon ghost sm" data-close-panel>${icon("x")}</button></div>
-        <label class="field">Compo<select class="input sm" id="scomp" style="width:100%"><option value="">—</option>${comps.filter((x) => x.map === D.map).map((x) => `<option value="${x.id}" ${x.id === D.comp_id ? "selected" : ""}>${esc(x.name || x.map)}</option>`).join("")}</select></label>
+        <label class="field">Compo<select class="input sm" id="scomp" style="width:100%"><option value="">—</option>${comps.filter((x) => x.map === D.map || !x.map).map((x) => `<option value="${x.id}" ${x.id === D.comp_id ? "selected" : ""}>${esc(x.name || x.map || "Compo")}${x.map ? "" : " · sans map"}</option>`).join("")}</select></label>
         ${c ? `<div style="margin-top:8px">${compMiniHTML(c, A)}</div>` : ""}
         <label class="field" style="margin-top:10px">Notes · étape ${D.step + 1}<textarea class="input" id="snotes" maxlength="1000" rows="3" placeholder="Timing, calls, qui fait quoi…">${esc(step().note || "")}</textarea></label>
         <div id="pbLinks" class="pb-backlinks"></div>`;
@@ -2569,7 +2575,7 @@ async function pageComposGrid(el) {
   const complete = MAPS.filter((m) => byMap[m].some((c) => filled(c) === 5)).length;
 
   el.innerHTML = `${stratsNav("compos")}
-    <div class="page-head row between"><h1>Compos</h1><a class="btn primary sm" href="#/compo/new">${icon("plus")} Compo</a></div>
+    <div class="page-head row between"><h1>Compos</h1><div class="row" style="gap:8px">${comps.length > 1 ? `<button class="btn sm" id="cgCmp">${icon("columns")} Comparer</button>` : ""}<a class="btn primary sm" href="#/compo/new">${icon("plus")} Compo</a></div></div>
     <div class="cg-progress"><div class="cg-bar"><i style="width:${Math.round(complete / MAPS.length * 100)}%"></i></div><span><b>${complete}</b> / ${MAPS.length} maps avec une compo complète</span></div>
     <div class="cg-filters">
       <label class="st-search">${icon("search")}<input id="cgq" placeholder="Chercher une map" value="${esc(S.cgQ)}" autocomplete="off"></label>
@@ -2580,7 +2586,13 @@ async function pageComposGrid(el) {
   const draw = () => {
     const q = S.cgQ.trim().toLowerCase();
     const maps = MAPS.filter((m) => (!q || m.toLowerCase().includes(q)) && (S.cgFilter === "all" || (S.cgFilter === "with" ? byMap[m].length : !byMap[m].length)));
-    $("#cgGrid", el).innerHTML = `<a class="cg-card cg-add" href="#/compo/new"><span class="cg-plus">${icon("plus")}</span><b>Ajouter une compo</b><span class="tiny muted">Agents, joueurs et notes</span></a>
+    const free = comps.filter((c) => !c.map && (!q || (c.name || "compo").toLowerCase().includes(q)) && S.cgFilter !== "without");
+    $("#cgGrid", el).innerHTML = `<a class="cg-card cg-add" href="#/compo/new"><span class="cg-plus">${icon("plus")}</span><b>Ajouter une compo</b><span class="tiny muted">Avec ou sans map</span></a>
+      ${free.map((c) => { const n = filled(c), slots = [0, 1, 2, 3, 4].map((i) => (c.slots || [])[i] || {});
+        return `<a class="cg-card" href="#/compo/${c.id}">
+          <div class="cg-top nomap" style="--g1:${ROLE_COLOR[agentOf(A, slots[0].agent).role] || "#333"};--g2:${ROLE_COLOR[agentOf(A, slots[2].agent).role] || "#222"}"><span class="cg-nomap">Sans map</span><span class="cg-count ${n === 5 ? "full" : ""}">${n}/5</span></div>
+          <div class="cg-body"><div class="row between" style="gap:8px"><b class="cg-name ellipsis">${esc(c.name || "Compo")}</b><span class="tiny muted">${relDay(c.updated_at || Date.now())}</span></div>
+            <div class="cg-agents">${slots.map((x) => { const a = agentOf(A, x.agent); return `<span class="cga" style="--rc:${ROLE_COLOR[a.role] || "var(--line2)"}" title="${esc(x.agent || "—")}">${x.agent ? `<img src="${esc(a.icon || "")}" alt="" loading="lazy">` : "<em></em>"}</span>`; }).join("")}</div></div></a>`; }).join("")}
       ${maps.map((m) => {
         const list = byMap[m], c = list[0], n = c ? filled(c) : 0;
         const slots = c ? [0, 1, 2, 3, 4].map((i) => (c.slots || [])[i] || {}) : [];
@@ -2605,6 +2617,7 @@ async function pageComposGrid(el) {
     });
   };
   draw();
+  $("#cgCmp", el)?.addEventListener("click", () => openComparePicker());
   $("#cgq", el).oninput = (e) => { S.cgQ = e.target.value; draw(); };
   $$("[data-cgf]", el).forEach((b) => b.onclick = () => { S.cgFilter = b.dataset.cgf; $$("[data-cgf]", el).forEach((x) => x.classList.toggle("on", x === b)); draw(); });
 }
@@ -2676,7 +2689,7 @@ function pbHydrate(root, ctx) {
         : `<span class="pb-missing">Strat supprimée</span>`;
     } else if (k === "compo") {
       const c = comps.find((x) => x.id === r);
-      e.innerHTML = c ? `<a class="pb-card comp" href="#/compo/${c.id}"><span class="pb-info"><span class="pb-kind">${icon("layers")} Compo · ${esc(c.map)}</span><b class="ellipsis">${esc(c.name || c.map)}</b></span>${compMiniHTML(c, A)}</a>`
+      e.innerHTML = c ? `<a class="pb-card comp" href="#/compo/${c.id}"><span class="pb-info"><span class="pb-kind">${icon("layers")} Compo · ${esc(c.map || "sans map")}</span><b class="ellipsis">${esc(c.name || c.map || "Compo")}</b></span>${compMiniHTML(c, A)}</a>`
         : `<span class="pb-missing">Compo supprimée</span>`;
     }
   });
@@ -2867,7 +2880,7 @@ async function pagePlaybookEdit(el, id, preCat) {
     (box, close) => $$("[data-ia]", box).forEach((b) => b.onclick = () => { close(); insertHTML(`<span class="pb-embed" data-kind="agent" data-ref="${esc(b.dataset.ia)}" contenteditable="false"></span>&nbsp;`); }));
   $("#insStrat", el).onclick = () => openModal("Insérer une strat", ctx.strats.length ? `<div class="pp-list">${ctx.strats.map((s) => `<button class="pp" data-is="${s.id}"><span class="side-badge ${s.side}">${s.side === "def" ? "DEF" : "ATK"}</span><span class="grow ellipsis">${esc(s.title || "Sans titre")}</span><span class="tiny muted">${esc(s.map)}</span></button>`).join("")}</div>` : `<div class="muted small">Aucune strat pour l'instant.</div><a class="btn block" href="#/strat/new" style="margin-top:12px">${icon("plus")} Créer une strat</a>`,
     (box, close) => $$("[data-is]", box).forEach((b) => b.onclick = () => { close(); insertHTML(`<div class="pb-embed" data-kind="strat" data-ref="${b.dataset.is}" contenteditable="false"></div><p><br></p>`); }));
-  $("#insComp", el).onclick = () => openModal("Insérer une compo", ctx.comps.length ? `<div class="pp-list">${ctx.comps.map((c) => `<button class="pp" data-ic="${c.id}"><span class="grow ellipsis">${esc(c.name || c.map)}</span><span class="tiny muted">${esc(c.map)}</span></button>`).join("")}</div>` : `<div class="muted small">Aucune compo pour l'instant.</div><a class="btn block" href="#/compo/new" style="margin-top:12px">${icon("plus")} Créer une compo</a>`,
+  $("#insComp", el).onclick = () => openModal("Insérer une compo", ctx.comps.length ? `<div class="pp-list">${ctx.comps.map((c) => `<button class="pp" data-ic="${c.id}"><span class="grow ellipsis">${esc(c.name || c.map || "Compo")}</span><span class="tiny muted">${esc(c.map || "sans map")}</span></button>`).join("")}</div>` : `<div class="muted small">Aucune compo pour l'instant.</div><a class="btn block" href="#/compo/new" style="margin-top:12px">${icon("plus")} Créer une compo</a>`,
     (box, close) => $$("[data-ic]", box).forEach((b) => b.onclick = () => { close(); insertHTML(`<div class="pb-embed" data-kind="compo" data-ref="${b.dataset.ic}" contenteditable="false"></div><p><br></p>`); }));
 
   $("#pbmore", el)?.addEventListener("click", () => openModal(P.title || "Page", `<div class="pp-list"><button class="pp danger" id="pbdel">${icon("trash")}<span class="grow">Supprimer la page</span></button></div>`, (box, close) => {
@@ -2901,23 +2914,141 @@ async function addToPlaybook(kind, refId, label) {
   });
 }
 
+
+// ============================================================
+//  COMPARATIF DE COMPOS
+// ============================================================
+function openComparePicker(pre = []) {
+  loadCompData().then(({ comps, A }) => {
+    if (comps.length < 2) return toast("Il faut au moins 2 compos pour comparer", true);
+    const sel = new Set(pre);
+    const groups = [[null, comps.filter((c) => !c.map)], ...MAPS.map((m) => [m, comps.filter((c) => c.map === m)])].filter(([, l]) => l.length);
+    openModal("Comparer des compos", `<div class="tiny muted" style="margin-bottom:8px">Choisis de 2 à 4 compos.</div>
+      ${groups.map(([m, l]) => `<div class="pn-label">${m || "Sans map"}</div>
+        <div class="pp-list">${l.map((c) => `<button class="pp cmp-pick ${sel.has(c.id) ? "on" : ""}" data-cp="${c.id}"><span class="cmp-box">${icon("check")}</span>
+          <span class="grow ellipsis">${esc(c.name || c.map || "Compo")}</span><span class="cmp-ags">${(c.slots || []).filter((x) => x.agent).map((x) => agentIcon(A, x.agent, "xs")).join("")}</span></button>`).join("")}</div>`).join("")}
+      <button class="btn primary block" id="cpgo" style="margin-top:14px" disabled>Comparer</button>`, (box, close) => {
+      const sync = () => { const b = $("#cpgo", box); b.disabled = sel.size < 2; b.textContent = sel.size >= 2 ? `Comparer ${sel.size} compos` : "Comparer"; };
+      $$("[data-cp]", box).forEach((b) => b.onclick = () => {
+        const id = b.dataset.cp;
+        if (sel.has(id)) sel.delete(id); else { if (sel.size >= 4) return toast("4 compos au maximum", true); sel.add(id); }
+        b.classList.toggle("on", sel.has(id)); haptic(8); sync();
+      });
+      $("#cpgo", box).onclick = () => { close(); location.hash = `#/compos/compare?ids=${[...sel].join(",")}`; };
+      sync();
+    });
+  });
+}
+
+// Chiffres d'une compo : rôles, expérience des joueurs sur leurs agents
+function compFacts(c, stats) {
+  const slots = [0, 1, 2, 3, 4].map((i) => (c.slots || [])[i] || {});
+  const roles = Object.fromEntries(ROLE_KEYS.map((r) => [r, 0]));
+  let n = 0, w = 0, known = 0;
+  const per = slots.map((x) => {
+    const p = x.member && x.agent ? agentPool(stats, x.member, c.map).find((o) => o.agent === x.agent) : null;
+    if (p) { n += p.nm || p.n; w += p.nm ? p.wm : p.w; known++; }
+    return p;
+  });
+  return { slots, roles, per, games: n, wr: n ? Math.round(w / n * 100) : null, known };
+}
+
+async function pageCompare(el, ids) {
+  const { comps, stats, A } = await loadCompData();
+  const list = ids.map((id) => comps.find((c) => c.id === id)).filter(Boolean).slice(0, 4);
+  if (list.length < 2) { el.innerHTML = `${stratsNav("compos")}<div class="card empty"><b>Choisis au moins 2 compos</b><button class="btn sm" id="pick" style="margin-top:12px">${icon("columns")} Choisir</button></div>`; $("#pick", el).onclick = () => openComparePicker(ids); return; }
+  const facts = list.map((c) => compFacts(c, stats));
+  facts.forEach((f) => f.slots.forEach((x) => { const r = agentOf(A, x.agent).role; if (r) f.roles[r]++; }));
+  const agentSets = list.map((c) => new Set((c.slots || []).map((x) => x.agent).filter(Boolean)));
+  const common = [...agentSets[0]].filter((a) => agentSets.every((s) => s.has(a)));
+
+  el.innerHTML = `${stratsNav("compos")}
+    <div class="page-head row between"><div class="row" style="gap:6px"><a class="btn icon ghost" href="#/compos" aria-label="Compos" style="margin-left:-8px">${icon("back")}</a><h1>Comparatif</h1></div>
+      <div class="row" style="gap:8px"><button class="btn sm" id="cmpEdit">${icon("columns")} Changer</button><button class="btn primary sm" id="cmpImg">${icon("download")} Image</button></div></div>
+    ${common.length ? `<div class="cmp-common"><span class="tiny muted">En commun</span>${common.map((a) => `<span class="cmp-chip">${agentIcon(A, a, "xs")}${esc(a)}</span>`).join("")}</div>` : ""}
+    <div class="cmp-grid" style="--n:${list.length}">${list.map((c, i) => {
+      const f = facts[i];
+      return `<div class="cmp-col">
+        <a class="cmp-head" href="#/compo/${c.id}" ${c.map ? mapBgHD(A, c.map, 600) : ""}><b class="ellipsis">${esc(c.name || c.map || "Compo")}</b><span>${esc(c.map || "Sans map")}</span></a>
+        <div class="cmp-roles">${ROLE_KEYS.map((r) => `<span style="--rc:${ROLE_COLOR[r]}" class="${f.roles[r] ? "" : "zero"}" title="${ROLE_FR[r]}"><i class="rdot"></i>${f.roles[r]}</span>`).join("")}</div>
+        <div class="cmp-slots">${f.slots.map((x, j) => {
+          const a = agentOf(A, x.agent), m = x.member ? member(x.member) : null, p = f.per[j], uniq = x.agent && !common.includes(x.agent);
+          return `<div class="cmp-slot ${x.agent ? "" : "empty"} ${uniq ? "uniq" : ""}" style="--rc:${ROLE_COLOR[a.role] || "var(--line2)"}">
+            ${x.agent ? `<img src="${esc(a.icon || "")}" alt="" loading="lazy">` : "<em></em>"}
+            <span class="cmp-txt"><b class="ellipsis">${esc(x.agent || "—")}</b><span class="ellipsis">${m ? esc(m.display_name) : "—"}</span></span>
+            <span class="cmp-stat">${p ? `${p.nm || p.n}p<br>${p.nm ? p.wrm : p.wr}%` : ""}</span></div>`;
+        }).join("")}</div>
+        <div class="cmp-foot"><span class="tiny muted">Expérience sur ces agents</span><b>${f.games ? `${f.games} partie${f.games > 1 ? "s" : ""} · ${f.wr}%` : "—"}</b></div>
+      </div>`;
+    }).join("")}</div>`;
+  $("#cmpEdit", el).onclick = () => openComparePicker(list.map((c) => c.id));
+  $("#cmpImg", el).onclick = () => act(async () => { await exportCompareImage(list, facts, A, common); });
+}
+
+// Image du comparatif (à envoyer sur Discord) : noms, rôles, joueurs et chiffres
+async function exportCompareImage(list, facts, A, common) {
+  const W = 1400, rowH = 230, head = 150, H = head + list.length * rowH + 50, dpr = 2;
+  const cv = document.createElement("canvas"); cv.width = W * dpr; cv.height = H * dpr;
+  const g = cv.getContext("2d"); g.scale(dpr, dpr);
+  const font = (w, s) => `${w} ${s}px "Inter Tight", Inter, system-ui, sans-serif`;
+  const rr = (x, y, w, h, r) => { g.beginPath(); g.roundRect(x, y, w, h, r); };
+  g.fillStyle = "#08090b"; g.fillRect(0, 0, W, H);
+  const glow = g.createRadialGradient(W * .85, 0, 0, W * .85, 0, 700); glow.addColorStop(0, "rgba(255,255,255,.07)"); glow.addColorStop(1, "rgba(255,255,255,0)"); g.fillStyle = glow; g.fillRect(0, 0, W, H);
+  try { const logo = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = "assets/logo.png"; }); g.drawImage(logo, 60, 46, 150, 150 * logo.height / logo.width); } catch (_) {}
+  g.fillStyle = "#f4f4f4"; g.font = font(800, 40); g.fillText("Comparatif de compos", 240, 84);
+  g.fillStyle = "#8a8f96"; g.font = font(500, 20);
+  g.fillText(`${list.length} compos · ${new Date().toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" })}${common.length ? `  ·  En commun : ${common.join(", ")}` : ""}`, 240, 118);
+  list.forEach((c, i) => {
+    const f = facts[i], y = head + i * rowH;
+    rr(40, y, W - 80, rowH - 20, 22); g.fillStyle = "#121418"; g.fill(); g.strokeStyle = "rgba(255,255,255,.10)"; g.lineWidth = 1.5; g.stroke();
+    g.fillStyle = "#f4f4f4"; g.font = font(800, 30); g.fillText((c.name || c.map || "Compo").slice(0, 26), 72, y + 56);
+    g.fillStyle = "#8a8f96"; g.font = font(600, 18); g.fillText((c.map || "Sans map").toUpperCase(), 72, y + 86);
+    let rx = 72; ROLE_KEYS.forEach((r) => { g.fillStyle = ROLE_COLOR[r]; g.beginPath(); g.arc(rx + 7, y + 122, 7, 0, 7); g.fill(); g.fillStyle = f.roles[r] ? "#e8e8e8" : "#555"; g.font = font(700, 20); g.fillText(String(f.roles[r]), rx + 20, y + 129); rx += 56; });
+    g.fillStyle = "#8a8f96"; g.font = font(500, 16); g.fillText("Expérience", 72, y + 168);
+    g.fillStyle = "#f4f4f4"; g.font = font(700, 20); g.fillText(f.games ? `${f.games} partie${f.games > 1 ? "s" : ""} · ${f.wr}%` : "—", 72, y + 194);
+    const x0 = 380, cw = (W - 80 - x0 - 24) / 5;
+    f.slots.forEach((x, j) => {
+      const a = agentOf(A, x.agent), m = x.member ? member(x.member) : null, p = f.per[j], cx = x0 + j * cw, col = ROLE_COLOR[a.role] || "#3a3a3a";
+      rr(cx + 6, y + 22, cw - 12, rowH - 64, 16);
+      g.fillStyle = x.agent ? "#191c21" : "#101215"; g.fill();
+      if (x.agent) { g.save(); g.clip(); g.fillStyle = col; g.fillRect(cx + 6, y + 22, cw - 12, 6); g.restore(); }
+      g.strokeStyle = x.agent && !common.includes(x.agent) ? col : "rgba(255,255,255,.08)"; g.lineWidth = x.agent && !common.includes(x.agent) ? 2 : 1.5; g.stroke();
+      g.textAlign = "center";
+      g.fillStyle = x.agent ? "#f4f4f4" : "#555"; g.font = font(800, 24); g.fillText((x.agent || "—").slice(0, 12), cx + cw / 2, y + 74);
+      if (a.role) { g.fillStyle = col; g.font = font(700, 13); g.fillText(ROLE_FR[a.role].toUpperCase(), cx + cw / 2, y + 98); }
+      g.fillStyle = "#c9ccd1"; g.font = font(600, 18); g.fillText(m ? m.display_name.slice(0, 14) : "—", cx + cw / 2, y + 132);
+      if (p) { g.fillStyle = "#8a8f96"; g.font = font(500, 15); g.fillText(`${p.nm || p.n} partie${(p.nm || p.n) > 1 ? "s" : ""} · ${p.nm ? p.wrm : p.wr}%`, cx + cw / 2, y + 156); }
+      g.textAlign = "left";
+    });
+  });
+  g.fillStyle = "#555a61"; g.font = font(500, 15); g.fillText("PRIZM Hub", 60, H - 22);
+  const blob = await new Promise((res) => cv.toBlob(res, "image/png"));
+  const name = `comparatif-compos-${dayKey(new Date())}.png`;
+  const file = new File([blob], name, { type: "image/png" });
+  if (navigator.canShare?.({ files: [file] }) && matchMedia("(pointer: coarse)").matches) {
+    try { await navigator.share({ files: [file], title: "Comparatif de compos" }); return; } catch (e) { if (e.name === "AbortError") return; }
+  }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+
 // Compo liée à un événement
 async function eventCompHTML(e) {
   if (!COMPETITIVE_TYPES.includes(e.type)) return "";
   const [comps, A] = await Promise.all([
-    (e.map ? sb.from("ph_comps").select("id,map,name,slots").or(`map.eq.${e.map}${e.comp_id ? `,id.eq.${e.comp_id}` : ""}`) : sb.from("ph_comps").select("id,map,name,slots"))
+    (e.map ? sb.from("ph_comps").select("id,map,name,slots").or(`map.eq.${e.map},map.is.null${e.comp_id ? `,id.eq.${e.comp_id}` : ""}`) : sb.from("ph_comps").select("id,map,name,slots"))
       .order("updated_at", { ascending: false }).then(ok).catch(() => []),
     gameAssets(),
   ]);
   const linked = comps.find((c) => c.id === e.comp_id);
-  const options = comps.filter((c) => !e.map || c.map === e.map);
+  const options = comps.filter((c) => !e.map || !c.map || c.map === e.map);
   if (!linked && !options.length) return "";
   return `<div class="card"><div class="card-title"><h2>Compo</h2>
       ${linked ? `<a class="btn sm ghost" href="#/compo/${linked.id}">${icon("edit")}</a>` : ""}</div>
     ${linked ? compMiniHTML(linked, A) : ""}
     <select class="input" id="evcomp" style="margin-top:${linked ? 12 : 0}px">
       <option value="">${linked ? "Retirer la compo" : "Choisir une compo…"}</option>
-      ${options.map((c) => `<option value="${c.id}" ${c.id === e.comp_id ? "selected" : ""}>${esc(c.name || c.map)}${e.map ? "" : ` · ${esc(c.map)}`}</option>`).join("")}
+      ${options.map((c) => `<option value="${c.id}" ${c.id === e.comp_id ? "selected" : ""}>${esc(c.name || c.map || "Compo")}${e.map && c.map ? "" : ` · ${esc(c.map || "sans map")}`}</option>`).join("")}
     </select></div>`;
 }
 
