@@ -1228,3 +1228,24 @@ div.pb-embed { margin: 10px 0; user-select: none; }
 .cmp-txt b { font-size: .9rem; } .cmp-txt span { font-size: .76rem; color: var(--muted); }
 .cmp-stat { font-size: .7rem; color: var(--muted); text-align: right; line-height: 1.3; font-variant-numeric: tabular-nums; }
 .cmp-foot { display: flex; flex-direction: column; gap: 2px; padding-top: 8px; border-top: 1px solid var(--line); }
+
+/* ---------- Icônes de rôle ---------- */
+.role-ic { display: inline-block; width: 1.15em; height: 1.15em; flex: none; vertical-align: -.2em; object-fit: contain; }
+.role-ic.svg { display: inline-grid; place-items: center; color: inherit; }
+.role-ic.svg svg { width: 100%; height: 100%; }
+.role-tag { display: inline-flex; align-items: center; gap: 4px; }
+.role-tag .role-ic { width: 12px; height: 12px; opacity: .9; }
+.ag-roles .role-ic, .pal-roles .role-ic, .cmp-roles .role-ic { width: 15px; height: 15px; margin-right: 4px; vertical-align: -3px; opacity: .55; }
+.ag-roles button.on .role-ic, .pal-roles button.on .role-ic { opacity: 1; }
+.cmp-roles .role-ic { opacity: .9; }
+.role-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.role-line .role-ic { width: 15px; height: 15px; margin-right: -2px; }
+.role-pill { display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px 1px 5px; border-radius: 999px; background: color-mix(in srgb, var(--rc) 16%, transparent); color: var(--rc); font-weight: 700; }
+.role-pill .role-ic { width: 13px; height: 13px; }
+.role-pick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 6px; }
+.rp { display: flex; align-items: center; justify-content: center; gap: 7px; height: 42px; border-radius: 11px; border: 1px solid var(--line2); background: rgba(255, 255, 255, .03); color: var(--muted); font: inherit; font-size: .86rem; font-weight: 600; cursor: pointer; }
+.rp .role-ic { width: 18px; height: 18px; }
+.rp.on { color: var(--rc); border-color: color-mix(in srgb, var(--rc) 70%, transparent); background: color-mix(in srgb, var(--rc) 14%, transparent); }
+.stat { position: relative; }
+.stat-ic { position: absolute; top: 12px; right: 12px; color: var(--dim); }
+.stat-ic .i { width: 17px; height: 17px; }

@@ -69,6 +69,10 @@ const I = {
   dots: '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
   columns: '<rect x="3.5" y="4.5" width="7" height="15" rx="2"/><rect x="13.5" y="4.5" width="7" height="15" rx="2"/>',
   download: '<path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/>',
+  crosshair: '<circle cx="12" cy="12" r="7.5"/><path d="M12 2.5v5M12 16.5v5M2.5 12h5M16.5 12h5"/>',
+  swords: '<path d="M14.5 17.5 3 6V3h3l11.5 11.5M13 19l6-6M16 16l4 4M19 21l2-2M9.5 6.5 14 2h3v3l-4.5 4.5M5 14l-2 2 2.5 2.5"/>',
+  target: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1" fill="currentColor"/>',
+  trophy: '<path d="M8 4h8v5a4 4 0 0 1-8 0zM8 6H4.5a3 3 0 0 0 3.5 4M16 6h3.5a3 3 0 0 1-3.5 4M12 13v4M8.5 20h7M10 17h4v3h-4z"/>',
   play: '<path d="M8 5.5v13l10.5-6.5z" fill="currentColor" stroke="none"/>',
   pause: '<path d="M8 5v14M16 5v14"/>',
   eraser: '<path d="m4 15 9-9a2 2 0 0 1 3 0l3 3a2 2 0 0 1 0 3l-7 7H8z"/><path d="M8 19h12M9 10l6 6"/>',
@@ -1295,7 +1299,7 @@ async function gameAssets() {
   if (S.assets) return S.assets;
   try {
     const c = JSON.parse(localStorage.getItem("ph_assets") || "null");
-    if (c && c.v === 4 && Date.now() - c.t < 7 * 864e5) return (S.assets = c.d);
+    if (c && c.v === 5 && Date.now() - c.t < 7 * 864e5) return (S.assets = c.d);
   } catch (_) {}
   try {
     const [a, m, t] = await Promise.all([
@@ -1319,9 +1323,11 @@ async function gameAssets() {
           callouts: x.xMultiplier ? (x.callouts || []).filter((c) => c.location).map((c) => { const [u, v] = uv(c.location); return { n: c.regionName, s: c.superRegionName, u, v }; }) : [],
         }];
       })),
+      // icônes officielles des rôles (fournies avec les agents)
+      roles: Object.fromEntries((a.data || []).filter((x) => x.role?.displayIcon).map((x) => [x.role.displayName, x.role.displayIcon])),
       tiers: Object.fromEntries(tiers.filter((x) => x.largeIcon).map((x) => [x.tier, { icon: x.largeIcon, color: x.color ? `#${x.color.slice(0, 6)}` : null }])),
     };
-    try { localStorage.setItem("ph_assets", JSON.stringify({ v: 4, t: Date.now(), d })); } catch (_) {}
+    try { localStorage.setItem("ph_assets", JSON.stringify({ v: 5, t: Date.now(), d })); } catch (_) {}
     return (S.assets = d);
   } catch (_) { return { agents: {}, maps: {}, tiers: {} }; }
 }
@@ -1335,7 +1341,20 @@ function rankBadge(A, m, big = false) {
 }
 const agentOf = (A, name) => A.agents[(name || "").toLowerCase()] || {};
 const mapOf = (A, name) => A.maps[(name || "").toLowerCase()] || {};
-const ROLE_FR = { Duelist: "Duelliste", Initiator: "Initiateur", Controller: "Contrôleur", Sentinel: "Sentinelle" };
+const ROLE_FR = { Duelist: "Duelliste", Initiator: "Initiateur", Controller: "Contrôleur", Sentinel: "Sentinelle", Flex: "Flex", IGL: "IGL" };
+// Icône d'un rôle : celle du jeu pour les 4 rôles, une icône maison pour Flex et IGL
+const ROLE_SVG = {
+  // Flex : deux flèches qui tournent autour d'un losange = joue tous les rôles
+  Flex: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8.5 15.5 12 12 15.5 8.5 12z" fill="currentColor"/><path d="M19.5 9.5A8 8 0 0 0 6 6.2M4.5 14.5A8 8 0 0 0 18 17.8"/><path d="M6 2.8v3.4h3.4M18 21.2v-3.4h-3.4"/></svg>',
+  // IGL : mégaphone = celui qui fait les calls
+  IGL: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v4h3l7 4.5v-13L7 10z" fill="currentColor" fill-opacity=".25"/><path d="M17.5 9a4 4 0 0 1 0 6M20 6.5a7.5 7.5 0 0 1 0 11"/><path d="M7 14l1.2 5h2.6l-.9-4"/></svg>',
+};
+const roleIcon = (A, role, cls = "") => {
+  if (!role) return "";
+  if (ROLE_SVG[role]) return `<span class="role-ic svg ${cls}" title="${esc(ROLE_FR[role] || role)}">${ROLE_SVG[role]}</span>`;
+  const u = A?.roles?.[role];
+  return u ? `<img class="role-ic ${cls}" src="${esc(u)}" alt="" title="${esc(ROLE_FR[role] || role)}" loading="lazy">` : "";
+};
 function agentIcon(A, name, cls = "") {
   const a = agentOf(A, name);
   return a.icon ? `<img class="agent-ic ${cls}" src="${esc(a.icon)}" alt="${esc(name)}" loading="lazy">` : `<span class="agent-ic ${cls} ph">${esc((name || "?").slice(0, 2))}</span>`;
@@ -1374,7 +1393,7 @@ function openMatchSheet(s, A) {
   const kd = s.deaths ? (s.kills / s.deaths).toFixed(2) : s.kills;
   openModal(s.map || "Partie", `
     <div class="match-sheet ${s.won ? "w" : s.won === false ? "l" : ""}" ${m.splash || m.banner ? `style="--bg:url('${esc(m.splash || m.banner)}')"` : ""}>
-      <div class="ms-top">${agentIcon(A, s.agent, "lg")}<div><b>${esc(s.agent || "?")}</b><div class="tiny muted">${a.role ? (ROLE_FR[a.role] || a.role) : ""}</div></div></div>
+      <div class="ms-top">${agentIcon(A, s.agent, "lg")}<div><b>${esc(s.agent || "?")}</b><div class="tiny muted role-line">${a.role ? `${roleIcon(A, a.role)}${ROLE_FR[a.role] || a.role}` : ""}</div></div></div>
       <div class="ms-score"><b>${s.rounds_won ?? "?"}–${s.rounds_lost ?? "?"}</b><span>${s.won ? "Victoire" : s.won === false ? "Défaite" : ""}</span></div>
     </div>
     <div class="stat-grid" style="margin-top:12px">
@@ -1420,7 +1439,8 @@ async function renderStats(el) {
     return acc;
   }, {})).sort((a, b) => b.n - a.n);
 
-  const statTile = (label, valueHTML, hint) => `<div class="stat">${valueHTML}<span>${label}</span><small>${hint}</small></div>`;
+  const STAT_IC = { ACS: "crosshair", "K/D": "swords", HS: "target", Victoires: "trophy" };
+  const statTile = (label, valueHTML, hint) => `<div class="stat">${STAT_IC[label] ? `<span class="stat-ic">${icon(STAT_IC[label])}</span>` : ""}${valueHTML}<span>${label}</span><small>${hint}</small></div>`;
 
   el.innerHTML = `<div class="stack">
     ${!keySet ? `<div class="notice warn">${icon("info")}<div><b>Clé HenrikDev manquante</b></div></div>` : ""}
@@ -1440,7 +1460,7 @@ async function renderStats(el) {
         <div class="tiny muted">${esc(sel.riot_name)}#${esc(sel.riot_tag)}</div>
         <h2 class="hero-title">${esc(sel.display_name)}</h2>
         <div style="margin:8px 0 6px">${rankBadge(A, sel, true)}</div>
-        ${main ? `<div class="small muted">Main ${esc(main)}${mainA.role ? ` · ${ROLE_FR[mainA.role] || mainA.role}` : ""}${sel.rank_peak ? ` · Pic ${esc(rankFr(sel.rank_peak))}` : ""}</div>` : ""}
+        ${main ? `<div class="small muted role-line">Main ${esc(main)}${mainA.role ? ` · ${roleIcon(A, mainA.role)}${ROLE_FR[mainA.role] || mainA.role}` : ""}${sel.rank_peak ? ` · Pic ${esc(rankFr(sel.rank_peak))}` : ""}</div>` : ""}
         <div class="form-strip">${mine.slice(0, 10).map((s) => `<i class="${s.won ? "w" : s.won === false ? "l" : ""}"></i>`).join("")}</div>
       </div>
       <div class="stat-grid">
@@ -1517,8 +1537,8 @@ async function renderStats(el) {
 // ============================================================
 const ROLE_KEYS = ["Duelist", "Initiator", "Controller", "Sentinel"];
 const ROLE_SHORT = { Duelist: "Duel", Initiator: "Init", Controller: "Contrôle", Sentinel: "Senti" };
-const ROLE_COLOR = { Duelist: "#f08a6c", Initiator: "#8fd6b0", Controller: "#a99cf0", Sentinel: "#e8c97a" };
-const roleTag = (A, name) => { const r = agentOf(A, name).role; return r ? `<span class="role-tag" style="--rc:${ROLE_COLOR[r]}">${ROLE_SHORT[r]}</span>` : ""; };
+const ROLE_COLOR = { Duelist: "#f08a6c", Initiator: "#8fd6b0", Controller: "#a99cf0", Sentinel: "#e8c97a", Flex: "#7fd3e8", IGL: "#f0b35a" };
+const roleTag = (A, name) => { const r = agentOf(A, name).role; return r ? `<span class="role-tag" style="--rc:${ROLE_COLOR[r]}">${roleIcon(A, r)}${ROLE_SHORT[r]}</span>` : ""; };
 
 async function loadCompData() {
   const [comps, stats, A] = await Promise.all([
@@ -1697,7 +1717,7 @@ async function pageCompoEdit(el, id, preMap) {
           <div class="pal-for">${who ? `${avatar(who, "xs")}<span class="ellipsis">${esc(who.display_name)}</span>` : `<span class="muted">Case ${D.active + 1}</span>`}</div>
           <label class="pal-search">${icon("search")}<input id="q" value="${esc(D.q)}" placeholder="Agent" autocomplete="off"></label>
         </div>
-        <div class="seg sm pal-roles"><button data-role="" class="${!D.role ? "on" : ""}">Tous</button>${ROLE_KEYS.map((r) => `<button data-role="${r}" class="${D.role === r ? "on" : ""}" style="--rc:${ROLE_COLOR[r]}"><i class="rdot"></i>${ROLE_SHORT[r]}</button>`).join("")}</div>
+        <div class="seg sm pal-roles"><button data-role="" class="${!D.role ? "on" : ""}">Tous</button>${ROLE_KEYS.map((r) => `<button data-role="${r}" class="${D.role === r ? "on" : ""}" style="--rc:${ROLE_COLOR[r]}">${roleIcon(A, r, "tint")}${ROLE_SHORT[r]}</button>`).join("")}</div>
         <div class="agent-pick" id="pal">${paletteHTML()}</div>
       </div>
 
@@ -2166,7 +2186,7 @@ async function pageStratEdit(el, id, preMap) {
           <div class="ag-roles">
             <button data-agf="all" class="${D.agFilter === "all" ? "on" : ""}">Tous</button>
             ${fc.length ? `<button data-agf="comp" class="${D.agFilter === "comp" ? "on" : ""}">Compo</button>` : ""}
-            ${ROLE_KEYS.map((r) => `<button data-agf="${r}" class="role ${D.agFilter === r ? "on" : ""}" style="--rc:${ROLE_COLOR[r]}" title="${ROLE_FR[r]}"><i class="rdot"></i><span>${ROLE_SHORT[r]}</span></button>`).join("")}
+            ${ROLE_KEYS.map((r) => `<button data-agf="${r}" class="role ${D.agFilter === r ? "on" : ""}" style="--rc:${ROLE_COLOR[r]}" title="${ROLE_FR[r]}">${roleIcon(A, r, "tint")}<span>${ROLE_SHORT[r]}</span></button>`).join("")}
           </div>
           <button class="foe-switch ${D.foe ? "foe" : ""}" id="foeSw" title="Camp des éléments posés"><span>${D.foe ? "Ennemi" : "Allié"}</span><i></i></button>
         </div>
@@ -2970,7 +2990,7 @@ async function pageCompare(el, ids) {
       const f = facts[i];
       return `<div class="cmp-col">
         <a class="cmp-head" href="#/compo/${c.id}" ${c.map ? mapBgHD(A, c.map, 600) : ""}><b class="ellipsis">${esc(c.name || c.map || "Compo")}</b><span>${esc(c.map || "Sans map")}</span></a>
-        <div class="cmp-roles">${ROLE_KEYS.map((r) => `<span style="--rc:${ROLE_COLOR[r]}" class="${f.roles[r] ? "" : "zero"}" title="${ROLE_FR[r]}"><i class="rdot"></i>${f.roles[r]}</span>`).join("")}</div>
+        <div class="cmp-roles">${ROLE_KEYS.map((r) => `<span style="--rc:${ROLE_COLOR[r]}" class="${f.roles[r] ? "" : "zero"}" title="${ROLE_FR[r]}">${roleIcon(A, r, "tint")}${f.roles[r]}</span>`).join("")}</div>
         <div class="cmp-slots">${f.slots.map((x, j) => {
           const a = agentOf(A, x.agent), m = x.member ? member(x.member) : null, p = f.per[j], uniq = x.agent && !common.includes(x.agent);
           return `<div class="cmp-slot ${x.agent ? "" : "empty"} ${uniq ? "uniq" : ""}" style="--rc:${ROLE_COLOR[a.role] || "var(--line2)"}">
@@ -3205,6 +3225,7 @@ async function renderRetours(el) {
 // ============================================================
 async function pageEquipe(el) {
   await loadMembers();
+  const A = await gameAssets();
   const [team, secrets, notif, remStatus, log] = await Promise.all([
     sb.from("ph_team").select("*").maybeSingle().then(ok),
     sb.rpc("ph_secret_status").then(ok).catch(() => []),
@@ -3236,7 +3257,7 @@ async function pageEquipe(el) {
                 : `<span class="notif-off" title="Rappels pas activés">${icon("bellOff")}</span>`;
               return `<div class="mrow clickable" data-player="${m.id}">${avatar(m)}
               <div class="grow"><div class="name">${esc(m.display_name)} ${m.is_admin ? '<span class="badge prism" style="margin-left:4px">Admin</span>' : ""}</div>
-              <div class="tiny muted">${[m.ingame_role, m.riot_name ? `${m.riot_name}#${m.riot_tag}` : null].filter(Boolean).map(esc).join(" · ") || "—"}</div></div>
+              <div class="tiny muted role-line">${m.ingame_role ? `<span class="role-pill" style="--rc:${ROLE_COLOR[m.ingame_role] || "#888"}">${roleIcon(A, m.ingame_role)}${esc(ROLE_FR[m.ingame_role] || m.ingame_role)}</span>` : ""}${m.riot_name ? esc(`${m.riot_name}#${m.riot_tag}`) : m.ingame_role ? "" : "—"}</div></div>
               ${bell}
               ${me.is_admin && m.id !== me.id ? `<button class="btn sm ghost" data-manage="${m.id}">Gérer</button>` : ""}</div>`;
             }).join("")}` : "";
@@ -3279,7 +3300,8 @@ async function pageEquipe(el) {
             <label class="field full">Pseudo<input class="input" id="pn" maxlength="30" value="${esc(me.display_name)}"></label>
             <label class="field full">Riot ID<input class="input" id="riot" maxlength="40" placeholder="Pseudo#TAG" value="${esc(riot)}" autocapitalize="off" autocorrect="off"></label>
             <label class="field">Région<select class="input" id="reg">${Object.entries(REGIONS).map(([k, v]) => `<option value="${k}" ${k === me.region ? "selected" : ""}>${v}</option>`).join("")}</select></label>
-            <label class="field">Rôle<select class="input" id="role"><option value="">—</option>${ROLES.map((r) => `<option ${r === me.ingame_role ? "selected" : ""}>${r}</option>`).join("")}</select></label>
+            <div class="field full">Rôle<input type="hidden" id="role" value="${esc(me.ingame_role || "")}">
+              <div class="role-pick">${ROLES.map((r) => `<button type="button" class="rp ${r === me.ingame_role ? "on" : ""}" data-rp="${r}" style="--rc:${ROLE_COLOR[r]}">${roleIcon(A, r)}<span>${ROLE_FR[r] || r}</span></button>`).join("")}</div></div>
             <label class="field full">Statut<select class="input" id="stat">${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${k === me.status ? "selected" : ""}>${v}</option>`).join("")}</select></label>
           </div>
           <button class="btn primary block" id="saveP" style="margin-top:14px">Enregistrer</button>
@@ -3291,6 +3313,7 @@ async function pageEquipe(el) {
 
   bindCopy(el);
   bindPlayerLinks(el);
+  $$("[data-rp]", el).forEach((b) => b.onclick = () => { const v = $("#role", el).value === b.dataset.rp ? "" : b.dataset.rp; $("#role", el).value = v; $$("[data-rp]", el).forEach((x) => x.classList.toggle("on", x.dataset.rp === v)); haptic(8); });
   $("#saveP", el).onclick = () => act(async () => {
     const rv = $("#riot", el).value.trim();
     let riot_name = null, riot_tag = null;
