@@ -73,6 +73,8 @@ const I = {
   swords: '<path d="M14.5 17.5 3 6V3h3l11.5 11.5M13 19l6-6M16 16l4 4M19 21l2-2M9.5 6.5 14 2h3v3l-4.5 4.5M5 14l-2 2 2.5 2.5"/>',
   target: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1" fill="currentColor"/>',
   trophy: '<path d="M8 4h8v5a4 4 0 0 1-8 0zM8 6H4.5a3 3 0 0 0 3.5 4M16 6h3.5a3 3 0 0 1-3.5 4M12 13v4M8.5 20h7M10 17h4v3h-4z"/>',
+  shield: '<path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.2 7.5 9.5 4.3-1.3 7.5-4.9 7.5-9.5V6z"/><path d="m9 12 2 2 4-4"/>',
+  eye: '<path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
   play: '<path d="M8 5.5v13l10.5-6.5z" fill="currentColor" stroke="none"/>',
   pause: '<path d="M8 5v14M16 5v14"/>',
   eraser: '<path d="m4 15 9-9a2 2 0 0 1 3 0l3 3a2 2 0 0 1 0 3l-7 7H8z"/><path d="M8 19h12M9 10l6 6"/>',
@@ -1712,6 +1714,7 @@ async function pageCompoEdit(el, id, preMap) {
         <button class="btn sm ghost" id="clear">${icon("trash")} Tout vider</button>
       </div>
 
+      ${compAnalysisHTML({ map: D.map, slots: D.slots }, A)}
       <div class="card palette">
         <div class="pal-head">
           <div class="pal-for">${who ? `${avatar(who, "xs")}<span class="ellipsis">${esc(who.display_name)}</span>` : `<span class="muted">Case ${D.active + 1}</span>`}</div>
@@ -2600,19 +2603,22 @@ async function pageComposGrid(el) {
     <div class="cg-filters">
       <label class="st-search">${icon("search")}<input id="cgq" placeholder="Chercher une map" value="${esc(S.cgQ)}" autocomplete="off"></label>
       <div class="seg sm"><button data-cgf="all" class="${S.cgFilter === "all" ? "on" : ""}">Toutes</button><button data-cgf="with" class="${S.cgFilter === "with" ? "on" : ""}">Avec compo</button><button data-cgf="without" class="${S.cgFilter === "without" ? "on" : ""}">Sans compo</button></div>
+      <div class="cg-stylefilter"><button data-cgs="" class="${!S.cgStyle ? "on" : ""}">Tous styles</button>${COMP_STYLES.map((st) => `<button data-cgs="${st.key}" class="${S.cgStyle === st.key ? "on" : ""}" style="--sc:${st.color}">${icon(st.icon)}${st.label}</button>`).join("")}</div>
     </div>
     <div class="cg-grid" id="cgGrid"></div>`;
 
   const draw = () => {
     const q = S.cgQ.trim().toLowerCase();
-    const maps = MAPS.filter((m) => (!q || m.toLowerCase().includes(q)) && (S.cgFilter === "all" || (S.cgFilter === "with" ? byMap[m].length : !byMap[m].length)));
-    const free = comps.filter((c) => !c.map && (!q || (c.name || "compo").toLowerCase().includes(q)) && S.cgFilter !== "without");
+    const hasStyle = (c) => !S.cgStyle || compAnalysis(c, A).tags?.some((t) => t.key === S.cgStyle);
+    const maps = MAPS.filter((m) => (!q || m.toLowerCase().includes(q)) && (S.cgFilter === "all" || (S.cgFilter === "with" ? byMap[m].length : !byMap[m].length)) && (!S.cgStyle || byMap[m].some(hasStyle)));
+    const free = comps.filter((c) => !c.map && (!q || (c.name || "compo").toLowerCase().includes(q)) && S.cgFilter !== "without" && hasStyle(c));
+    const styleRow = (c) => { const an = compAnalysis(c, A); return an.ready ? `<div class="cg-styles">${an.tags.slice(0, 2).map((t) => styleChip(t)).join("")}</div>` : ""; };
     $("#cgGrid", el).innerHTML = `<a class="cg-card cg-add" href="#/compo/new"><span class="cg-plus">${icon("plus")}</span><b>Ajouter une compo</b><span class="tiny muted">Avec ou sans map</span></a>
       ${free.map((c) => { const n = filled(c), slots = [0, 1, 2, 3, 4].map((i) => (c.slots || [])[i] || {});
         return `<a class="cg-card" href="#/compo/${c.id}">
           <div class="cg-top nomap" style="--g1:${ROLE_COLOR[agentOf(A, slots[0].agent).role] || "#333"};--g2:${ROLE_COLOR[agentOf(A, slots[2].agent).role] || "#222"}"><span class="cg-nomap">Sans map</span><span class="cg-count ${n === 5 ? "full" : ""}">${n}/5</span></div>
           <div class="cg-body"><div class="row between" style="gap:8px"><b class="cg-name ellipsis">${esc(c.name || "Compo")}</b><span class="tiny muted">${relDay(c.updated_at || Date.now())}</span></div>
-            <div class="cg-agents">${slots.map((x) => { const a = agentOf(A, x.agent); return `<span class="cga" style="--rc:${ROLE_COLOR[a.role] || "var(--line2)"}" title="${esc(x.agent || "—")}">${x.agent ? `<img src="${esc(a.icon || "")}" alt="" loading="lazy">` : "<em></em>"}</span>`; }).join("")}</div></div></a>`; }).join("")}
+            <div class="cg-agents">${slots.map((x) => { const a = agentOf(A, x.agent); return `<span class="cga" style="--rc:${ROLE_COLOR[a.role] || "var(--line2)"}" title="${esc(x.agent || "—")}">${x.agent ? `<img src="${esc(a.icon || "")}" alt="" loading="lazy">` : "<em></em>"}</span>`; }).join("")}</div>${styleRow(c)}</div></a>`; }).join("")}
       ${maps.map((m) => {
         const list = byMap[m], c = list[0], n = c ? filled(c) : 0;
         const slots = c ? [0, 1, 2, 3, 4].map((i) => (c.slots || [])[i] || {}) : [];
@@ -2625,7 +2631,7 @@ async function pageComposGrid(el) {
             <div class="row between" style="gap:8px"><b class="cg-name">${m}</b>${c ? `<span class="tiny muted">${relDay(c.updated_at || Date.now())}</span>` : '<span class="tiny dim">Pas de compo</span>'}</div>
             ${c ? `<div class="ellipsis small muted" style="margin-top:4px">${esc(c.name || "Compo")}</div>
               <div class="cg-agents">${slots.map((x) => { const a = agentOf(A, x.agent), mb = x.member ? member(x.member) : null;
-                return `<span class="cga" style="--rc:${ROLE_COLOR[a.role] || "var(--line2)"}" title="${esc(x.agent || "—")}${mb ? ` · ${esc(mb.display_name)}` : ""}">${x.agent ? `<img src="${esc(a.icon || "")}" alt="" loading="lazy">` : "<em></em>"}</span>`; }).join("")}</div>` : ""}
+                return `<span class="cga" style="--rc:${ROLE_COLOR[a.role] || "var(--line2)"}" title="${esc(x.agent || "—")}${mb ? ` · ${esc(mb.display_name)}` : ""}">${x.agent ? `<img src="${esc(a.icon || "")}" alt="" loading="lazy">` : "<em></em>"}</span>`; }).join("")}</div>${styleRow(c)}` : ""}
           </div></button>`;
       }).join("")}`;
     $$("[data-cgmap]", el).forEach((b) => b.onclick = () => {
@@ -2640,6 +2646,7 @@ async function pageComposGrid(el) {
   $("#cgCmp", el)?.addEventListener("click", () => openComparePicker());
   $("#cgq", el).oninput = (e) => { S.cgQ = e.target.value; draw(); };
   $$("[data-cgf]", el).forEach((b) => b.onclick = () => { S.cgFilter = b.dataset.cgf; $$("[data-cgf]", el).forEach((x) => x.classList.toggle("on", x === b)); draw(); });
+  $$("[data-cgs]", el).forEach((b) => b.onclick = () => { S.cgStyle = b.dataset.cgs || null; $$("[data-cgs]", el).forEach((x) => x.classList.toggle("on", x === b)); haptic(8); draw(); });
 }
 
 // ============================================================
@@ -2935,6 +2942,87 @@ async function addToPlaybook(kind, refId, label) {
 }
 
 
+
+// ============================================================
+//  ANALYSE DE COMPO : style déduit des kits des agents
+// ============================================================
+// Traits par agent, de 0 à 3 (avis de jeu, à ajuster ici si besoin)
+// entry : entrée / créer l'espace · flash : aveugler · smoke : nombre de smokes · wall : murs
+// deny : bloquer une zone (molly, slow…) · info : repérer · hold : tenir un site · post : post-plant à distance
+// retake : reprendre un site · lurk : surveiller un flanc
+const AGENT_TRAITS = {
+  jett: { entry: 3, smoke: 1 }, raze: { entry: 2, deny: 2, post: 1 }, reyna: { entry: 1, flash: 1 },
+  phoenix: { entry: 1, flash: 2, wall: 1, deny: 1 }, neon: { entry: 2, wall: 2 }, yoru: { entry: 2, flash: 2, info: 1, lurk: 2 },
+  iso: { entry: 2, wall: 1 }, waylay: { entry: 2, deny: 1 },
+  sova: { info: 3, post: 2, deny: 1, retake: 1 }, breach: { flash: 3, entry: 1, retake: 2, deny: 1, post: 1 },
+  skye: { flash: 2, info: 2, retake: 1 }, "kay/o": { flash: 2, info: 1, retake: 1 }, fade: { info: 3, retake: 2, deny: 1 },
+  gekko: { flash: 2, deny: 2, retake: 2, post: 1 }, tejo: { info: 1, post: 2, retake: 2, deny: 1 }, hush: { info: 1, deny: 1, retake: 1 },
+  brimstone: { smoke: 3, post: 3, deny: 1 }, omen: { smoke: 2, flash: 1, lurk: 1 }, viper: { smoke: 1, wall: 2, deny: 2, post: 3, hold: 2 },
+  astra: { smoke: 3, deny: 1, wall: 1, hold: 1 }, harbor: { wall: 3, smoke: 1, retake: 1 }, clove: { smoke: 2, entry: 1, deny: 1 },
+  miks: { smoke: 2, deny: 1, retake: 1 },
+  killjoy: { hold: 3, deny: 2, info: 1, post: 2, retake: 2 }, cypher: { hold: 2, info: 2, lurk: 3 }, sage: { wall: 2, deny: 2, hold: 2, retake: 1 },
+  chamber: { hold: 2, lurk: 2, deny: 1 }, deadlock: { hold: 2, wall: 2, deny: 1, retake: 1 }, vyse: { hold: 2, deny: 2, wall: 1, flash: 1, retake: 1 },
+  veto: { hold: 2, deny: 1 },
+};
+// Agent inconnu (nouvel agent) : traits moyens de son rôle
+const ROLE_TRAITS = { Duelist: { entry: 2 }, Initiator: { info: 1, flash: 1, retake: 1 }, Controller: { smoke: 2, deny: 1 }, Sentinel: { hold: 2, deny: 1 } };
+const TRAIT_FR = { entry: "entrées", flash: "flashs", smoke: "smokes", wall: "murs", deny: "blocage de zone", info: "info", hold: "tenue de site", post: "post-plant", retake: "retake", lurk: "flancs" };
+
+const COMP_STYLES = [
+  { key: "exec", label: "Exec / Attaque", color: "var(--atk)", icon: "swords", w: { entry: 2, flash: 1.5, smoke: 1, wall: .5 }, max: 22 },
+  { key: "hold", label: "Défense de site", color: "var(--def)", icon: "shield", w: { hold: 2, deny: 1, info: .5, lurk: .5 }, max: 20 },
+  { key: "zone", label: "Prise de zone", color: "#a99cf0", icon: "layers", w: { smoke: 1.3, wall: 1.5, deny: 1 }, max: 18 },
+  { key: "info", label: "Info", color: "#8fd6b0", icon: "eye", w: { info: 2, lurk: .5 }, max: 13 },
+  { key: "post", label: "Post-plant", color: "#e8c97a", icon: "target", w: { post: 2, deny: .5 }, max: 13 },
+  { key: "retake", label: "Retake", color: "#7fd3e8", icon: "refresh", w: { retake: 2, flash: .5 }, max: 13 },
+];
+
+function compAnalysis(c, A) {
+  const agents = (c.slots || []).map((x) => x.agent).filter(Boolean);
+  if (agents.length < 3) return { styles: [], notes: [], ready: false };
+  const traitsOf = (n) => AGENT_TRAITS[n.toLowerCase()] || ROLE_TRAITS[agentOf(A, n).role] || {};
+  // somme des traits, en gardant qui apporte quoi
+  const sum = {}, who = {};
+  agents.forEach((n) => Object.entries(traitsOf(n)).forEach(([t, v]) => { sum[t] = (sum[t] || 0) + v; (who[t] ||= []).push([n, v]); }));
+  const styles = COMP_STYLES.map((st) => {
+    const score = Object.entries(st.w).reduce((a, [t, k]) => a + (sum[t] || 0) * k, 0);
+    // raison : les 2 traits qui pèsent le plus, avec les agents qui les apportent
+    const why = Object.entries(st.w).map(([t, k]) => [t, (sum[t] || 0) * k]).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).slice(0, 2)
+      .map(([t]) => `${TRAIT_FR[t]} : ${who[t].sort((a, b) => b[1] - a[1]).map(([n]) => n).join(", ")}`);
+    return { ...st, score, pct: Math.min(100, Math.round(score / st.max * 100)), why };
+  }).sort((a, b) => b.pct - a.pct);
+  // on garde le style principal + ceux qui en sont proches
+  const top = styles[0];
+  const tags = styles.filter((s, i) => s.pct >= 45 && (i === 0 || s.pct >= top.pct - 18)).slice(0, 3);
+  const roles = agents.map((n) => agentOf(A, n).role);
+  const count = (r) => roles.filter((x) => x === r).length;
+  const notes = [];
+  if (count("Controller") >= 2) notes.push("Double contrôleur");
+  if (count("Duelist") >= 2) notes.push("Double duelliste");
+  if (count("Sentinel") >= 2) notes.push("Double sentinelle");
+  if (agents.length === 5) {
+    if (!count("Controller")) notes.push("Sans contrôleur");
+    if (!count("Sentinel")) notes.push("Sans sentinelle");
+    if (!count("Initiator")) notes.push("Sans initiateur");
+    if (!count("Duelist")) notes.push("Sans duelliste");
+  }
+  return { styles, tags: tags.length ? tags : [top], notes, ready: true, partial: agents.length < 5 };
+}
+
+const styleChip = (s, withPct = false) => `<span class="style-chip" style="--sc:${s.color}" title="${esc(s.why.join(" · "))}">${icon(s.icon)}${s.label}${withPct ? ` <b>${s.pct}%</b>` : ""}</span>`;
+
+function compAnalysisHTML(c, A) {
+  const an = compAnalysis(c, A);
+  if (!an.ready) return `<div class="card an-card"><div class="card-title"><h2>Style</h2></div><div class="small muted">Place au moins 3 agents pour voir le style de la compo.</div></div>`;
+  return `<div class="card an-card">
+    <div class="card-title"><h2>Style</h2>${an.partial ? '<span class="tiny dim">compo incomplète</span>' : ""}</div>
+    <div class="style-tags">${an.tags.map((s) => styleChip(s)).join("")}${an.notes.map((n) => `<span class="note-chip">${n}</span>`).join("")}</div>
+    <div class="an-bars">${an.styles.map((s) => `<div class="an-row ${an.tags.includes(s) ? "main" : ""}" style="--sc:${s.color}">
+      <span class="an-l">${icon(s.icon)}${s.label}</span><span class="an-bar"><i style="width:${s.pct}%"></i></span><span class="an-p">${s.pct}%</span>
+      ${an.tags.includes(s) && s.why.length ? `<span class="an-why">${esc(s.why.join(" · "))}</span>` : ""}</div>`).join("")}</div>
+  </div>`;
+}
+
 // ============================================================
 //  COMPARATIF DE COMPOS
 // ============================================================
@@ -2990,6 +3078,7 @@ async function pageCompare(el, ids) {
       const f = facts[i];
       return `<div class="cmp-col">
         <a class="cmp-head" href="#/compo/${c.id}" ${c.map ? mapBgHD(A, c.map, 600) : ""}><b class="ellipsis">${esc(c.name || c.map || "Compo")}</b><span>${esc(c.map || "Sans map")}</span></a>
+        ${(() => { const an = compAnalysis(c, A); return an.ready ? `<div class="style-tags">${an.tags.map((t) => styleChip(t, true)).join("")}${an.notes.map((n) => `<span class="note-chip">${n}</span>`).join("")}</div>` : ""; })()}
         <div class="cmp-roles">${ROLE_KEYS.map((r) => `<span style="--rc:${ROLE_COLOR[r]}" class="${f.roles[r] ? "" : "zero"}" title="${ROLE_FR[r]}">${roleIcon(A, r, "tint")}${f.roles[r]}</span>`).join("")}</div>
         <div class="cmp-slots">${f.slots.map((x, j) => {
           const a = agentOf(A, x.agent), m = x.member ? member(x.member) : null, p = f.per[j], uniq = x.agent && !common.includes(x.agent);
@@ -3022,7 +3111,8 @@ async function exportCompareImage(list, facts, A, common) {
     const f = facts[i], y = head + i * rowH;
     rr(40, y, W - 80, rowH - 20, 22); g.fillStyle = "#121418"; g.fill(); g.strokeStyle = "rgba(255,255,255,.10)"; g.lineWidth = 1.5; g.stroke();
     g.fillStyle = "#f4f4f4"; g.font = font(800, 30); g.fillText((c.name || c.map || "Compo").slice(0, 26), 72, y + 56);
-    g.fillStyle = "#8a8f96"; g.font = font(600, 18); g.fillText((c.map || "Sans map").toUpperCase(), 72, y + 86);
+    const an = compAnalysis(c, A);
+    g.fillStyle = "#8a8f96"; g.font = font(600, 18); g.fillText(`${(c.map || "Sans map").toUpperCase()}${an.ready ? `  ·  ${an.tags.map((t) => t.label).join(" · ")}` : ""}`.slice(0, 44), 72, y + 86);
     let rx = 72; ROLE_KEYS.forEach((r) => { g.fillStyle = ROLE_COLOR[r]; g.beginPath(); g.arc(rx + 7, y + 122, 7, 0, 7); g.fill(); g.fillStyle = f.roles[r] ? "#e8e8e8" : "#555"; g.font = font(700, 20); g.fillText(String(f.roles[r]), rx + 20, y + 129); rx += 56; });
     g.fillStyle = "#8a8f96"; g.font = font(500, 16); g.fillText("Expérience", 72, y + 168);
     g.fillStyle = "#f4f4f4"; g.font = font(700, 20); g.fillText(f.games ? `${f.games} partie${f.games > 1 ? "s" : ""} · ${f.wr}%` : "—", 72, y + 194);

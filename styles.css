@@ -1249,3 +1249,31 @@ div.pb-embed { margin: 10px 0; user-select: none; }
 .stat { position: relative; }
 .stat-ic { position: absolute; top: 12px; right: 12px; color: var(--dim); }
 .stat-ic .i { width: 17px; height: 17px; }
+
+/* ---------- Style de compo (analyse) ---------- */
+.style-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.style-chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px 3px 7px; border-radius: 999px; font-size: .74rem; font-weight: 700; color: var(--sc); background: color-mix(in srgb, var(--sc) 14%, transparent); border: 1px solid color-mix(in srgb, var(--sc) 35%, transparent); white-space: nowrap; }
+.style-chip .i { width: 13px; height: 13px; }
+.style-chip b { font-weight: 800; opacity: .8; }
+.note-chip { display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px; font-size: .72rem; font-weight: 600; color: var(--muted); border: 1px dashed var(--line2); }
+.an-card { margin-top: 12px; }
+.an-card .style-tags { margin-bottom: 12px; }
+.an-bars { display: flex; flex-direction: column; gap: 7px; }
+.an-row { display: grid; grid-template-columns: 140px minmax(0, 1fr) 40px; align-items: center; gap: 10px; font-size: .82rem; color: var(--muted); }
+.an-row.main { color: var(--text); }
+.an-l { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.an-l .i { width: 14px; height: 14px; color: var(--sc); }
+.an-bar { height: 7px; border-radius: 999px; background: rgba(255, 255, 255, .06); overflow: hidden; }
+.an-bar i { display: block; height: 100%; border-radius: inherit; background: var(--sc); opacity: .45; }
+.an-row.main .an-bar i { opacity: 1; }
+.an-p { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+.an-why { grid-column: 1 / -1; font-size: .72rem; color: var(--dim); margin: -3px 0 2px; }
+@media (max-width: 520px) { .an-row { grid-template-columns: 112px minmax(0, 1fr) 36px; } }
+.cg-styles { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+.cg-styles .style-chip { font-size: .66rem; padding: 2px 7px 2px 5px; }
+.cg-stylefilter { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; width: 100%; }
+.cg-stylefilter::-webkit-scrollbar { display: none; }
+.cg-stylefilter button { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 32px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--line); background: transparent; color: var(--muted); font: inherit; font-size: .78rem; font-weight: 600; cursor: pointer; }
+.cg-stylefilter button .i { width: 14px; height: 14px; color: var(--sc, currentColor); }
+.cg-stylefilter button.on { color: var(--text); background: rgba(255, 255, 255, .08); border-color: var(--line2); }
+.cmp-col .style-tags { margin-top: -2px; }
