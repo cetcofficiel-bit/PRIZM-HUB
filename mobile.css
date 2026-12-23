@@ -1,7 +1,7 @@
 /* ============================================================
    PRIZM-HUB sur téléphone : l'appli comme un outil.
    Chargé seulement si : largeur < 900 px, ou hauteur ≤ 500 px (téléphone à l'horizontale).
-   • fond uni, surfaces pleines, pas d'animation de décor
+   • fond animé PRIZM derrière, surfaces pleines pour rester lisible
    • une barre d'appli en haut (titre + actions), le menu collé en bas
    • zones de toucher de 44 px minimum
    • une seule section à la fois sur les pages longues
@@ -32,8 +32,9 @@ span.phone-only, small.phone-only, b.phone-only { display: inline; }
 .desk-only { display: none !important; }
 
 /* ===== Fond et coquille ===== */
-body.in-app #bg, body.in-app::before { display: none; }
-body.in-app { background: var(--bg); }
+/* Fond animé visible partout ; les bandes collantes ne deviennent opaques qu'une fois la page défilée */
+body { --strip: transparent; }
+body.scrolled { --strip: var(--bg); }
 .shell { display: block; min-height: 100dvh; }
 .topbar { display: none; }
 main { padding: 0 calc(var(--pad) + var(--safe-r)) calc(var(--nav-h) + var(--safe-b) + 20px) calc(var(--pad) + var(--safe-l)); max-width: 760px; }
@@ -45,7 +46,7 @@ button, nav, .page-head, .seg, .chip, .dgrid, .sec-tabs { user-select: none; -we
 .stale { opacity: 1; }
 .stale a { pointer-events: auto; }
 
-/* Pas de décor animé : juste un fondu court */
+/* Pages : juste un fondu court */
 .view-enter > * > * { animation: none; }
 .view-enter { animation: mfade .14s ease-out; }
 .view-enter.from-left, .view-enter.from-right, .view-enter.from-left > *, .view-enter.from-right > * { animation: mfade .14s ease-out; }
@@ -132,12 +133,12 @@ body.detail nav.tabs, body.kb-open nav.tabs { display: none; }
 .seg { display: grid; width: 100%; padding: 3px; border-radius: 12px; border-color: transparent; background: var(--surf2); }
 .seg button, .seg a, .seg.sm button { min-height: 40px; padding: 0 6px; font-size: .88rem; border-radius: 9px; transition: none; }
 .seg button.on { background: #f1f2f3; color: #0b0c0d; box-shadow: none; font-weight: 600; }
-.main-seg { position: sticky; top: var(--head-h); z-index: 15; margin: -2px 0 12px !important; box-shadow: 0 0 0 8px var(--bg); }
+.main-seg { position: sticky; top: var(--head-h); z-index: 15; margin: -2px 0 12px !important; box-shadow: 0 0 0 8px var(--strip); }
 .input, select.input, textarea.input { min-height: 48px; background: #0e1011; }
 .input.sm, select.input.sm { min-height: 44px; font-size: 16px; }
 
 /* Sections d'une page longue */
-.sec-tabs { position: sticky; top: var(--head-h); z-index: 14; display: flex; overflow-x: auto; scrollbar-width: none; margin: 0 calc(-1 * var(--pad)); padding: 0 6px; background: var(--bg); border-bottom: 1px solid var(--line2); }
+.sec-tabs { position: sticky; top: var(--head-h); z-index: 14; display: flex; overflow-x: auto; scrollbar-width: none; margin: 0 calc(-1 * var(--pad)); padding: 0 6px; background: var(--strip); border-bottom: 1px solid var(--line2); }
 .sec-tabs::-webkit-scrollbar { display: none; }
 .sec-tabs button { flex: 1 0 auto; min-height: 44px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); font-size: .9rem; font-weight: 500; }
 .sec-tabs button.on { color: var(--text); border-bottom-color: var(--text); font-weight: 600; }
@@ -147,7 +148,7 @@ body.detail nav.tabs, body.kb-open nav.tabs { display: none; }
 
 /* ===== Événements ===== */
 .day-group { margin-bottom: 14px; }
-.day-label { position: sticky; top: calc(var(--head-h) + 44px); z-index: 10; margin: 0 calc(-1 * var(--pad)); padding: 8px var(--pad) 6px; background: var(--bg); font-size: .84rem; font-weight: 600; }
+.day-label { width: fit-content; margin: 0 0 6px; padding: 6px 12px; border-radius: 10px; background: var(--surf); font-size: .84rem; font-weight: 600; }
 .day-label.today::after { display: none; }
 .ev { padding: 0; margin-bottom: 6px; border-color: transparent; transition: none; }
 .ev:active { background: var(--surf2); }
@@ -248,7 +249,7 @@ body.detail main:has(.dock) { padding-bottom: calc(96px + var(--safe-b)); }
 .log-row { min-height: 40px; }
 
 /* ===== Strats, compos, playbook ===== */
-.st-nav { position: sticky; top: var(--head-h); z-index: 15; order: -9; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; margin: -2px 0 12px; padding: 3px; gap: 3px; border: 0; border-radius: 12px; background: var(--surf2); box-shadow: 0 0 0 8px var(--bg); }
+.st-nav { position: sticky; top: var(--head-h); z-index: 15; order: -9; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; margin: -2px 0 12px; padding: 3px; gap: 3px; border: 0; border-radius: 12px; background: var(--surf2); box-shadow: 0 0 0 8px var(--strip); }
 .st-nav a { display: flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 4px; border-radius: 9px; font-size: .88rem; }
 .st-nav a.on { background: #f1f2f3; color: #0b0c0d; }
 .strat-filter { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-content: start; }
@@ -291,7 +292,7 @@ body.detail main:has(.dock) { padding-bottom: calc(96px + var(--safe-b)); }
 /* Éditeur de compo : les cases restent visibles pendant qu'on choisit les agents */
 .ce-bar .map-chip { height: 40px; }
 .ce-name { order: -8; font-size: 1.25rem; margin-bottom: 4px; min-height: 44px; }
-.slots { position: sticky; top: var(--head-h); z-index: 12; order: -7; margin: 0 calc(-1 * var(--pad)) 10px; padding: 8px var(--pad); background: var(--bg); border-bottom: 1px solid var(--line); }
+.slots { position: sticky; top: var(--head-h); z-index: 12; order: -7; margin: 0 calc(-1 * var(--pad)) 10px; padding: 8px var(--pad); background: var(--strip); border-bottom: 1px solid var(--line); }
 .palette { order: -6; padding: 12px; margin-bottom: 10px; }
 .ce-tools { order: -5; margin: 0 0 10px; }
 .ce-tools .btn { flex: 1; }
@@ -322,7 +323,7 @@ body.kb-open .pb-toolbar { padding-bottom: 4px; }
 .pb-toolbar button { height: 44px; min-width: 44px; font-size: .88rem; }
 .pb-toolbar select { height: 40px; font-size: 16px; }
 .pb-insert span { display: none; }
-.pb-doc { min-height: 60dvh; margin: 0; padding: 4px 0 90px; border: 0; background: none; font-size: 1.02rem; }
+.pb-doc { min-height: 60dvh; margin: 0; padding: 12px 14px 90px; border: 0; border-radius: var(--r); background: var(--surf); font-size: 1.02rem; }
 
 /* ===== Fenêtres : feuilles du bas ===== */
 body.has-modal { overflow: hidden; }

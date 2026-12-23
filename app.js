@@ -332,6 +332,7 @@ function initKeyboard() {
     if (isPhone() && field(document.activeElement)) document.body.classList.add("kb-open");
     else hide = setTimeout(() => document.body.classList.remove("kb-open"), 300);
   };
+  addEventListener("scroll", () => document.body.classList.toggle("scrolled", scrollY > 6), { passive: true });
   vv?.addEventListener("resize", upd); vv?.addEventListener("scroll", upd);
   document.addEventListener("focusin", upd);
   document.addEventListener("focusout", () => setTimeout(upd));

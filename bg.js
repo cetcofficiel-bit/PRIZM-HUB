@@ -2,8 +2,7 @@
 // • Précision haute (highp) : évite le rendu « en blocs » sur iPhone / Android
 // • Bruit allégé (moins d'octaves pour la déformation) : ~35 % de calcul en moins
 // • Fluidité : animation à la fréquence de l'écran, résolution qui s'adapte toute seule à la puissance du téléphone
-// • Pause quand l'onglet est caché ou qu'une fenêtre est ouverte
-// • Téléphone : arrêté une fois connecté (fond uni, pour la batterie et la lisibilité)
+// • Pause quand l'onglet est caché, qu'une fenêtre est ouverte ou que l'éditeur de strat (opaque) couvre l'écran
 (() => {
   const canvas = document.getElementById("bg");
   if (!canvas) return;
@@ -85,7 +84,7 @@ void main(){
   let raf = 0, last = 0, frames = 0, acc = 0;
   function frame(now) {
     raf = requestAnimationFrame(frame);
-    if (document.querySelector(".modal-bg")) { last = now; return; }
+    if (document.querySelector(".modal-bg") || document.body.classList.contains("fs-edit")) { last = now; return; }
     const dt = last ? now - last : 16;
     last = now;
     // ajustement de la résolution toutes les ~45 images
@@ -101,18 +100,10 @@ void main(){
     gl.uniform1f(uT, ((now - t0) / 1000) * SPEED);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
-  const phone = matchMedia("(max-width: 899px), (max-height: 500px)");
-  let on = false;
-  const sync = () => {
-    const want = !document.hidden && !(phone.matches && document.body.classList.contains("in-app"));
-    if (want === on) return;
-    on = want;
-    cancelAnimationFrame(raf);
-    if (on) { last = 0; raf = requestAnimationFrame(frame); }
-  };
   addEventListener("resize", resize);
-  document.addEventListener("visibilitychange", sync);
-  phone.addEventListener("change", sync);
-  new MutationObserver(sync).observe(document.body, { attributes: true, attributeFilter: ["class"] });
-  sync();
+  document.addEventListener("visibilitychange", () => {
+    cancelAnimationFrame(raf);
+    if (!document.hidden) { last = 0; raf = requestAnimationFrame(frame); }
+  });
+  raf = requestAnimationFrame(frame);
 })();
