@@ -13,8 +13,11 @@ const sb = createClient(SUPABASE_URL, SUPABASE_KEY, {
 const S = {
   session: null, me: null, members: [], startedFor: null,
   planTab: "avenir", dispoView: "moi", statsMember: null, statsMode: "ranked", weekOffset: 0,
-  installPrompt: null, timers: [], lastRender: 0,
+  installPrompt: null, timers: [], lastRender: 0, sec: {}, scrollPos: {},
 };
+// Mode téléphone : même condition que le chargement de mobile.css (index.html)
+const PHONE = matchMedia("(max-width: 899px), (max-height: 500px)");
+const isPhone = () => PHONE.matches;
 
 // ---------- Constantes ----------
 const TYPES = {
@@ -153,9 +156,10 @@ async function act(fn, okMsg) {
   try { const r = await fn(); if (okMsg) toast(okMsg); return r; }
   catch (e) { console.error(e); toast(friendlyError(e), true); return undefined; }
 }
+const isNetError = (e) => navigator.onLine === false || /Failed to fetch|NetworkError|Load failed/i.test(e?.message || String(e));
 function friendlyError(e) {
   const m = e?.message || String(e);
-  if (/Failed to fetch|NetworkError/i.test(m)) return "Pas de connexion internet";
+  if (isNetError(e)) return "Pas de connexion internet";
   if (/JWT|session/i.test(m)) return "Session expirée, reconnecte-toi";
   return m;
 }
@@ -169,16 +173,43 @@ function openModal(title, html, onMount) {
   bg.innerHTML = `<div class="modal" role="dialog" aria-modal="true"><div class="grab"></div>
     <div class="modal-head"><h2>${esc(title)}</h2><button class="btn icon ghost" data-close aria-label="Fermer">${icon("x")}</button></div>
     <div class="modal-body">${html}</div></div>`;
+  let watcher = null;
   const close = () => {
-    bg.remove(); document.removeEventListener("keydown", onKey);
+    if (!bg.isConnected) return;
+    bg.remove(); document.removeEventListener("keydown", onKey); window.removeEventListener("hashchange", close); watcher?.destroy();
+    document.body.classList.toggle("has-modal", !!$(".modal-bg"));
     if (S.rtPending && !$(".modal-bg")) { S.rtPending = false; setTimeout(route, 100); }
   };
   const onKey = (e) => { if (e.key === "Escape") close(); };
   bg.addEventListener("click", (e) => { if (e.target === bg || e.target.closest("[data-close]")) close(); });
   document.addEventListener("keydown", onKey);
+  window.addEventListener("hashchange", close); // changer d'écran ferme la fenêtre
+  // Android : le geste ou le bouton Retour ferme la fenêtre au lieu de quitter l'écran
+  if (isPhone() && "CloseWatcher" in window) { try { watcher = new CloseWatcher(); watcher.onclose = close; } catch (_) {} }
   root.appendChild(bg);
+  document.body.classList.add("has-modal");
+  bindSheetDrag(bg, close);
   onMount?.(bg.querySelector(".modal"), close);
   return close;
+}
+
+// Téléphone : tirer l'en-tête vers le bas ferme la feuille
+function bindSheetDrag(bg, close) {
+  const sheet = $(".modal", bg);
+  let y0 = null, dy = 0, t0 = 0;
+  const start = (e) => { if (!isPhone() || e.target.closest("button")) return; y0 = e.touches[0].clientY; dy = 0; t0 = Date.now(); sheet.style.transition = "none"; };
+  [$(".grab", sheet), $(".modal-head", sheet)].forEach((h) => h.addEventListener("touchstart", start, { passive: true }));
+  sheet.addEventListener("touchmove", (e) => {
+    if (y0 == null) return;
+    dy = Math.max(0, e.touches[0].clientY - y0);
+    sheet.style.transform = `translateY(${dy}px)`;
+  }, { passive: true });
+  const end = () => {
+    if (y0 == null) return;
+    y0 = null; sheet.style.transition = "";
+    if (dy > 110 || (dy > 40 && dy / (Date.now() - t0) > 0.6)) close(); else sheet.style.transform = "";
+  };
+  sheet.addEventListener("touchend", end); sheet.addEventListener("touchcancel", end);
 }
 
 // ============================================================
@@ -192,7 +223,7 @@ function haptic(ms = 12) { try { navigator.vibrate?.(ms); } catch (_) {} }
 
 // Les chiffres montent de 0 à leur valeur quand on arrive sur une page
 function animateCounters(root) {
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if (isPhone() || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   $$("[data-count]", root).forEach((el) => {
     const target = parseFloat(el.dataset.count);
     if (!isFinite(target)) return;
@@ -227,7 +258,7 @@ function initSpotlight() {
 // Glisser à gauche / à droite pour changer d'onglet (mobile)
 function initSwipeTabs() {
   let sx = 0, sy = 0, st = 0, ok = false;
-  const blocked = (t) => document.body.classList.contains("fs-edit") || /^#\/(compo|strat)\//.test(location.hash) || t.closest?.(".chips, .avail-wrap, .table-wrap, .hour-grid, .modal-bg, input, textarea, select, .seg, .map-grid, .countdown, .sbx, .slots, .agent-pick, .dgrid, .strat-filter, .steps");
+  const blocked = (t) => document.body.classList.contains("fs-edit") || /^#\/(compo|strat)\//.test(location.hash) || t.closest?.(".chips, .avail-wrap, .table-wrap, .hour-grid, .modal-bg, input, textarea, select, .seg, .map-grid, .countdown, .sbx, .slots, .agent-pick, .dgrid, .strat-filter, .steps, .cg-filters, [contenteditable]");
   document.addEventListener("touchstart", (e) => {
     if (e.touches.length !== 1 || !S.me) { ok = false; return; }
     const t = e.touches[0];
@@ -239,6 +270,7 @@ function initSwipeTabs() {
     if (Date.now() - st > 600 || Math.abs(dx) < 80 || Math.abs(dy) > 60) return;
     const hash = location.hash || "#/";
     if (hash.startsWith("#/event/")) { if (dx > 0) location.hash = "#/planning"; return; }
+    if (DETAIL.test(hash)) return;
     const keys = NAV.map(([h]) => h);
     const cur = keys.findIndex((h) => (h === "#/" ? hash === "#/" || hash === "" : hash.startsWith(h)));
     const next = cur + (dx < 0 ? 1 : -1);
@@ -260,7 +292,7 @@ function initPullToRefresh() {
   const innerScrolled = (t) => { for (let n = t; n && n !== document.body; n = n.parentElement) { if (n.scrollTop > 0) return true; } return false; };
   document.addEventListener("touchstart", (e) => {
     const t = e.target;
-    const okZone = window.scrollY <= 0 && S.me && !$(".modal-bg") && !document.body.classList.contains("fs-edit") && !t.closest?.(".sbx, .modal, input, textarea, select") && !innerScrolled(t);
+    const okZone = window.scrollY <= 0 && S.me && !/^#\/(compo|strat|playbook)\//.test(location.hash) && !$(".modal-bg") && !document.body.classList.contains("fs-edit") && !t.closest?.(".sbx, .modal, input, textarea, select") && !innerScrolled(t);
     y0 = okZone ? e.touches[0].clientY : null; x0 = e.touches[0].clientX; dy = 0;
   }, { passive: true });
   document.addEventListener("touchmove", (e) => {
@@ -285,6 +317,30 @@ function initPullToRefresh() {
     }
     ind.style.transform = ""; ind.style.opacity = "0"; ind.classList.remove("ready");
   });
+}
+
+// Clavier du téléphone : sa hauteur est dans --kb, les barres du bas se poussent
+function initKeyboard() {
+  const vv = window.visualViewport;
+  const field = (n) => n?.matches?.("textarea, [contenteditable], input:not([type=range], [type=checkbox], [type=date], [type=time], [type=hidden])");
+  let hide = 0;
+  const upd = () => {
+    const kb = vv ? Math.round(innerHeight - vv.height - vv.offsetTop) : 0;
+    document.documentElement.style.setProperty("--kb", kb > 80 ? `${kb}px` : "0px");
+    // Le menu revient avec un délai : sinon il apparaît sous le doigt qui touche « Enregistrer » et avale le toucher
+    clearTimeout(hide);
+    if (isPhone() && field(document.activeElement)) document.body.classList.add("kb-open");
+    else hide = setTimeout(() => document.body.classList.remove("kb-open"), 300);
+  };
+  vv?.addEventListener("resize", upd); vv?.addEventListener("scroll", upd);
+  document.addEventListener("focusin", upd);
+  document.addEventListener("focusout", () => setTimeout(upd));
+}
+
+// Hors ligne : on garde la dernière version connue à l'écran, avec un bandeau
+function setOffline(v) {
+  S.offline = v;
+  document.body.classList.toggle("offline", v);
 }
 
 // Petite explosion de particules (routine terminée)
@@ -335,6 +391,11 @@ async function boot() {
   initSpotlight();
   initSwipeTabs();
   initPullToRefresh();
+  initKeyboard();
+  history.scrollRestoration = "manual";
+  PHONE.addEventListener("change", () => { if (S.me) route(); });
+  window.addEventListener("online", () => { if (S.offline) start(); });
+  window.addEventListener("offline", () => setOffline(true));
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && S.me && (S.rtPending || Date.now() - S.lastRender > 60e3) && !$(".modal-bg")) { S.rtPending = false; route(); }
   });
@@ -361,7 +422,11 @@ async function start() {
   }
   const me = await sb.from("ph_members").select("*").eq("id", uid).maybeSingle();
   if (S.startedFor !== uid) return;
-  if (me.error) { if (!cached) renderFatal(me.error); return; }
+  if (me.error) {
+    if (!cached) renderFatal(me.error);
+    else if (isNetError(me.error)) { setOffline(true); route(); }
+    return;
+  }
   if (!me.data) { clearLocalCache(); return renderJoin(); }
   S.me = me.data;
   await loadMembers();
@@ -390,8 +455,9 @@ function saveSnapshot(hash, view) {
 function showSnapshot(hash) {
   try {
     const h = localStorage.getItem("ph_snap:" + hash);
-    if (h) { const v = $("#view"); v.innerHTML = h; v.classList.add("stale"); }
+    if (h) { const v = $("#view"); v.innerHTML = h; v.classList.add("stale"); return true; }
   } catch (_) {}
+  return false;
 }
 function clearLocalCache() {
   try { Object.keys(localStorage).filter((k) => k.startsWith("ph_snap:") || k === "ph_cache").forEach((k) => localStorage.removeItem(k)); } catch (_) {}
@@ -514,7 +580,43 @@ function renderShell() {
       <div class="me">${avatar(S.me, "sm")}<span class="grow">${esc(S.me.display_name)}</span></div>
     </nav>
     <main id="view"></main>
+    <div class="offbar" role="status">${icon("cloud")}<span class="grow">Hors ligne, dernière version connue</span><button class="btn sm" id="offRetry">Réessayer</button></div>
   </div>`;
+  $("#offRetry").onclick = () => start();
+  setPending(S.pending || 0);
+}
+// Nombre d'événements sans réponse, affiché sur l'onglet Planning (téléphone)
+function setPending(n) {
+  S.pending = n;
+  const a = $('[data-nav="#/planning"]');
+  if (!a) return;
+  $(".nbadge", a)?.remove();
+  if (n) a.insertAdjacentHTML("beforeend", `<i class="nbadge" aria-label="${n} sans réponse">${n > 9 ? "9+" : n}</i>`);
+}
+const PENDING_DAYS = 21;
+const pendingOf = (events, rsvps, abs) => events.filter((e) => !e.cancelled && new Date(e.starts_at) > Date.now() && new Date(e.starts_at) < Date.now() + PENDING_DAYS * 864e5
+  && !effStatus(rsvps, abs, S.me.id, e).status);
+
+// Sections d'une page longue : tout s'affiche sur PC, une seule à la fois sur téléphone
+function secTabs(key, tabs) {
+  if (!tabs.some(([k]) => k === S.sec[key])) S.sec[key] = tabs[0][0];
+  return `<div class="sec-tabs phone-only" role="tablist" data-secs="${key}">${tabs.map(([k, l]) => `<button role="tab" data-go="${k}" aria-selected="${S.sec[key] === k}" class="${S.sec[key] === k ? "on" : ""}">${l}</button>`).join("")}</div>`;
+}
+const secAttr = (key, k) => `data-sec="${k}" ${S.sec[key] === k ? "" : 'data-off="1"'}`;
+function bindSecs(el) {
+  $$("[data-secs]", el).forEach((bar) => bar.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-go]"); if (!b) return;
+    S.sec[bar.dataset.secs] = b.dataset.go; haptic(8);
+    $$("[data-go]", bar).forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-selected", x === b); });
+    $$("[data-sec]", el).forEach((x) => x.toggleAttribute("data-off", x.dataset.sec !== b.dataset.go));
+    const top = bar.getBoundingClientRect().top + scrollY - parseFloat(getComputedStyle(bar).top || 0);
+    if (scrollY > top) window.scrollTo(0, top);
+  }));
+}
+// Menu d'actions (feuille du bas) : [icône, libellé, fonction, danger]
+function openActions(title, items) {
+  openModal(title, `<div class="pp-list">${items.map(([ic, l, , d], i) => `<button class="pp ${d ? "danger" : ""}" data-act="${i}">${icon(ic)}<span class="grow">${l}</span></button>`).join("")}</div>`,
+    (m, close) => $$("[data-act]", m).forEach((b) => b.onclick = () => { close(); items[+b.dataset.act][2](); }));
 }
 
 const ROUTES = [
@@ -533,6 +635,9 @@ const ROUTES = [
   [/^#\/compo\/(new|[\w-]+)(?:\?map=(\w+))?$/, (el, m) => pageCompoEdit(el, m[1], m[2])],
 ];
 let routeSeq = 0;
+// Écrans de détail : plein écran sur téléphone, avec un bouton retour à la place du menu
+const DETAIL = /^#\/(event|compo|strat|playbook)\/|^#\/compos\/compare/;
+const SKELETON = `<div><div class="page-head"><h1>&nbsp;</h1></div><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>`;
 async function route() {
   if (!$("#view")) renderShell();
   if (S.editFlush) { const f = S.editFlush; if (!/^#\/(compo|strat|playbook)\//.test(location.hash)) S.editFlush = null; f(); }
@@ -540,22 +645,43 @@ async function route() {
   const hash = location.hash || "#/";
   const seq = ++routeSeq;
   const view = $("#view");
+  const from = S.lastHash, moving = from !== undefined && from !== hash;
+  if (moving && S.shown === from) S.scrollPos[from] = window.scrollY;
   document.body.classList.toggle("fs-edit", /^#\/strat\//.test(hash));
+  document.body.classList.toggle("detail", DETAIL.test(hash));
+  // Retour d'un détail vers sa liste : on retrouve l'endroit où on était
+  const backTo = moving && isPhone() && DETAIL.test(from) && !DETAIL.test(hash) ? S.scrollPos[hash] || 0 : 0;
+  // Téléphone : l'écran change dès le toucher (dernière version connue ou squelette), les données suivent
+  let shownEarly = false;
+  if (moving && isPhone() && S.shown !== hash) {
+    shownEarly = showSnapshot(hash);
+    if (!shownEarly) view.innerHTML = SKELETON;
+    S.shown = hash;
+    window.scrollTo(0, backTo);
+  }
+  document.body.classList.add("loading");
   const navKey = hash.startsWith("#/event") ? "#/planning" : /^#\/(compo|strat|playbook)/.test(hash) ? "#/strats" : (NAV.find(([h]) => h !== "#/" && hash.startsWith(h))?.[0] || "#/");
   $$("[data-nav]").forEach((a) => a.classList.toggle("active", a.dataset.nav === navKey));
   const r = ROUTES.map(([re, fn]) => [hash.match(re), fn]).find(([m]) => m);
   const box = document.createElement("div");
   try {
     if (r) await r[1](box, r[0]); else await pageHome(box);
+    if (seq === routeSeq) setOffline(false);
   } catch (e) {
     console.error(e);
+    if (seq !== routeSeq) return;
+    if (isNetError(e)) {
+      setOffline(true);
+      if (shownEarly || S.lastHash === hash || showSnapshot(hash)) { S.lastHash = S.shown = hash; document.body.classList.remove("loading"); return; }
+    }
     box.innerHTML = `<div class="card empty"><b>Oups</b>${esc(friendlyError(e))}<br><br><button class="btn sm" id="retry">Réessayer</button></div>`;
     box.querySelector("#retry")?.addEventListener("click", route);
   }
   if (seq !== routeSeq) return;
   const changed = S.lastHash !== hash;
-  S.lastHash = hash;
-  view.classList.toggle("view-enter", changed);
+  S.lastHash = S.shown = hash;
+  document.body.classList.remove("loading");
+  view.classList.toggle("view-enter", changed && !shownEarly);
   view.classList.remove("from-left", "from-right");
   if (changed && S.swipeDir) view.classList.add(S.swipeDir === "left" ? "from-right" : "from-left");
   S.swipeDir = null;
@@ -563,7 +689,7 @@ async function route() {
   if (changed) animateCounters(view);
   S.lastRender = Date.now();
   view.classList.remove("stale");
-  if (changed) window.scrollTo(0, 0);
+  if (changed && !shownEarly) window.scrollTo(0, backTo);
   saveSnapshot(hash, view);
 }
 
@@ -601,9 +727,9 @@ function evRow(e, rs, quick = false, abs = []) {
   const sub = [eventName(e) === TYPES[e.type] ? null : TYPES[e.type], e.map, e.score_us != null ? `${e.score_us}–${e.score_them}` : null].filter(Boolean).map(esc).join(" · ");
   const right = quick && !mine && !e.cancelled
     ? `<div class="quick" data-rsvp="${e.id}" aria-label="Répondre">
-        <button data-s="present" title="Présent">${icon("check")}</button><button data-s="peut_etre" title="Peut-être">${icon("maybe")}</button><button data-s="absent" title="Absent">${icon("x")}</button></div>`
-    : `<div class="ev-right">${e.cancelled ? '<span class="tiny muted">Annulé</span>' : `<span class="tiny muted mono">${present} ${icon("check", "xs")}</span>`}<i class="dot ${mine || "none"}" title="${mine ? RSVP[mine] : "Pas répondu"}"></i></div>`;
-  return `<div class="ev ${e.cancelled ? "cancelled" : ""}">
+        <button data-s="present" title="Présent">${icon("check")}<span class="phone-only">Présent</span></button><button data-s="peut_etre" title="Peut-être">${icon("maybe")}<span class="phone-only">Peut-être</span></button><button data-s="absent" title="Absent">${icon("x")}<span class="phone-only">Absent</span></button></div>`
+    : `<div class="ev-right">${e.cancelled ? '<span class="tiny muted">Annulé</span>' : `<span class="tiny muted mono">${present} ${icon("check", "xs")}</span>`}${mine ? `<span class="st-lbl phone-only ${mine}">${RSVP[mine]}</span>` : ""}<i class="dot ${mine || "none"}" title="${mine ? RSVP[mine] : "Pas répondu"}"></i></div>`;
+  return `<div class="ev ${e.cancelled ? "cancelled" : ""} ${quick && !mine && !e.cancelled ? "ask" : ""}">
     <a class="ev-link" href="#/event/${e.id}"><div class="time mono">${fmtTime(e.starts_at)}</div>
       <div class="grow"><div class="title">${esc(eventName(e))}</div><div class="meta">${sub}</div></div></a>
     ${right}
@@ -730,8 +856,9 @@ async function pageHome(el) {
   });
   const stale = status && (Date.now() - new Date(status.updated_at) > 20 * 60e3 || status.value?.ok === false);
 
+  setPending(pendingOf(events, rsvps, abs).length);
   el.innerHTML = `
-    <div class="page-head"><h1>Salut ${esc(first)}</h1>
+    <div class="page-head home"><span class="logo-chrome phone-only" role="img" aria-label="PRIZM"></span><h1>Salut ${esc(first)}</h1>
       <button class="btn icon" data-new aria-label="Nouvel événement">${icon("plus")}</button></div>
     <div class="stack">
       ${stale ? `<div class="notice warn">${icon("info")}<div><b>Les rappels automatiques ne tournent plus</b><p>Dernier passage ${relTime(status.updated_at)}</p></div></div>` : ""}
@@ -751,7 +878,9 @@ async function pageHome(el) {
         </div>` : `
         <div class="card empty span2"><b>Rien de prévu</b><br><button class="btn primary" data-new>${icon("plus")} Créer un événement</button></div>`}
 
-        <a class="card routine-mini" href="#/progres/routine">
+        ${routine.items.length ? `<div class="card phone-only"><div class="card-title"><h2>Routine du jour</h2><a class="tiny muted" href="#/progres/routine">${routine.streak ? `${routine.streak} jour${routine.streak > 1 ? "s" : ""} d'affilée` : "Voir"}</a></div>
+          ${routine.items.map((it) => routineRow(it, routine.doneToday.has(it.id))).join("")}</div>` : ""}
+        <a class="card routine-mini ${routine.items.length ? "desk-only" : ""}" href="#/progres/routine">
           <div class="row between"><h2 style="margin:0">Routine</h2><span class="small muted mono">${routine.items.length ? `${routine.todayDone}/${routine.items.length}` : "À créer"}</span></div>
           ${routine.items.length ? `<div class="progress" style="margin-top:14px"><div style="width:${pct}%"></div></div>
             <div class="streak" style="margin-top:16px"><div class="num" data-count="${routine.streak}">${routine.streak}</div><div class="muted small">jour${routine.streak > 1 ? "s" : ""}<br>d'affilée</div></div>` : ""}
@@ -786,6 +915,7 @@ async function pageHome(el) {
   bindPushNotice(el);
   bindPlayerLinks(el);
   bindWeekAdd(el);
+  bindRoutine(el);
   if (next) {
     const cd = $("#cd", el);
     const tick = () => {
@@ -840,8 +970,8 @@ async function pagePlanning(el) {
 
   el.innerHTML = `
     <div class="page-head"><h1>Planning</h1>
-      <button class="btn primary desk-only" id="new">${icon("plus")} Nouveau</button></div>
-    <div class="seg" style="margin-bottom:18px">
+      <button class="btn primary" id="new" aria-label="Nouvel événement">${icon("plus")} <span class="desk-only">Nouveau</span></button></div>
+    <div class="seg main-seg" style="margin-bottom:18px">
       <button data-tab="avenir" class="${tab === "avenir" ? "on" : ""}">À venir</button>
       <button data-tab="semaine" class="${tab === "semaine" ? "on" : ""}">Semaine</button>
       <button data-tab="passes" class="${tab === "passes" ? "on" : ""}">Passés</button></div>
@@ -856,13 +986,13 @@ async function pagePlanning(el) {
       <div class="day-group"><div class="day-label ${k === todayKey() ? "today" : ""}">${relDay(evs[0].starts_at)}</div>
         ${evs.map((e) => evRow(e, rsvps.filter((r) => r.event_id === e.id), tab === "avenir", abs)).join("")}</div>`).join("")
     : `<div class="card empty"><b>${tab === "avenir" ? "Rien de prévu" : "Rien pour l'instant"}</b></div>`}
-    <button class="fab" id="fab" aria-label="Nouvel événement">${icon("plus")}</button>`;
+    `;
+  if (tab === "avenir") setPending(pendingOf(events, rsvps, abs).length);
   $$("[data-tab]", el).forEach((b) => b.onclick = () => { S.planTab = b.dataset.tab; route(); });
   bindWeekAdd(el);
   $$("[data-wk]", el).forEach((b) => b.onclick = () => { const v = +b.dataset.wk; S.weekOffset = v === 0 ? 0 : S.weekOffset + v; route(); });
   bindRsvp(el, () => setTimeout(route, 300));
   $("#new", el).onclick = () => openEventForm();
-  $("#fab", el).onclick = () => openEventForm();
 }
 
 // ---------- Détail d'un événement ----------
@@ -905,15 +1035,17 @@ async function pageEvent(el, id, doAct) {
   };
 
   el.innerHTML = `
-    <div class="row between" style="margin:-6px 0 12px">
-      <a class="btn ghost sm" href="#/planning" style="margin-left:-8px">${icon("back")} Planning</a>
-      <div class="row" style="gap:4px">
+    <div class="row between ev-bar" style="margin:-6px 0 12px">
+      <a class="btn ghost sm" href="#/planning" style="margin-left:-8px" aria-label="Retour au planning">${icon("back")} <span class="desk-only">Planning</span></a>
+      <b class="bar-title phone-only ellipsis">${esc(eventName(e))}</b>
+      <button class="btn icon ghost phone-only" id="evmore" aria-label="Plus d'actions">${icon("dots")}</button>
+      <div class="row desk-only" style="gap:4px">
         <button class="btn icon ghost" id="edit" title="Modifier">${icon("edit")}</button>
         <button class="btn icon ghost" id="cancel" title="${e.cancelled ? "Rétablir" : "Annuler l'événement"}">${icon("ban")}</button>
         <button class="btn icon ghost" id="del" title="Supprimer">${icon("trash")}</button>
       </div>
     </div>
-    <div class="grid two">
+    <div class="grid two ev-grid">
       <div class="stack">
         <div class="card hero">
           <div class="tiny muted">${TYPES[e.type]}${e.map ? ` · ${esc(e.map)}` : ""}${e.cancelled ? " · Annulé" : ""}</div>
@@ -922,12 +1054,12 @@ async function pageEvent(el, id, doAct) {
           ${e.notes ? `<div style="white-space:pre-wrap;line-height:1.5;margin-top:14px" class="small">${esc(e.notes)}</div>` : ""}
           <div style="margin-top:14px">${lobbyHTML(e)}</div>
           ${mine.away ? `<div class="notice" style="margin-top:12px">${icon("info")}<div><b>Tu es absent</b><p>${absLabel(mine.away)}</p></div></div>`
-            : checkin ? `<div style="margin-top:16px">${checkinHTML(e, mine.r)}</div>`
-            : !started && !e.cancelled ? `<div style="margin-top:16px">${rsvpButtons(e.id, mine.status)}</div>
+            : checkin ? `<div class="dock" style="margin-top:16px">${checkinHTML(e, mine.r)}</div>`
+            : !started && !e.cancelled ? `<div class="dock" style="margin-top:16px">${rsvpButtons(e.id, mine.status)}</div>
               <input class="input" id="comment" placeholder="Un mot ?" value="${esc(mine.r?.comment || "")}" style="margin-top:10px" maxlength="120">` : ""}
         </div>
 
-        ${started && competitive ? `<div class="card"><h2>Bilan</h2>
+        ${started && competitive ? `<div class="card ev-bilan"><h2>Bilan</h2>
           <div class="score-row">
             <label class="field">PRIZM<input class="input mono center" id="su" type="number" min="0" max="99" inputmode="numeric" value="${e.score_us ?? ""}"></label>
             <span class="score-sep">–</span>
@@ -946,7 +1078,7 @@ async function pageEvent(el, id, doAct) {
           ${feedback.length ? feedback.map((f) => fbHTML(f, myFbIds.has(f.id), true)).join("") : '<div class="muted small">Aucun retour.</div>'}</div>` : ""}
       </div>
 
-      <div class="card">
+      <div class="card ev-pres">
         <div class="card-title"><h2>Présences</h2>${!started && !e.cancelled && tit.length
           ? (missing === 0 ? '<span class="badge ok">Complet</span>' : `<span class="badge warn">Manque ${missing}</span>`) : ""}</div>
         ${["titulaire", "remplacant", "staff"].map((s) => {
@@ -976,6 +1108,11 @@ async function pageEvent(el, id, doAct) {
       debrief_good: $("#dg", el).value.trim() || null, debrief_bad: $("#db", el).value.trim() || null,
     }).eq("id", e.id));
   }, "Bilan enregistré"));
+  $("#evmore", el).onclick = () => openActions(eventName(e), [
+    ["edit", "Modifier", () => $("#edit", el).click()],
+    ["ban", e.cancelled ? "Rétablir l'événement" : "Annuler l'événement", () => $("#cancel", el).click()],
+    ["trash", "Supprimer", () => $("#del", el).click(), true],
+  ]);
   $("#fb", el)?.addEventListener("click", () => openFeedbackForm(e.id));
   $("#evcomp", el)?.addEventListener("change", (ev) => act(async () => {
     ok(await sb.from("ph_events").update({ comp_id: ev.target.value || null }).eq("id", e.id)); route();
@@ -1110,7 +1247,7 @@ async function pageDispos(el) {
 
   el.innerHTML = `
     <div class="page-head"><h1>Dispos</h1></div>
-    <div class="seg" style="margin-bottom:16px"><button data-v="moi" class="${S.dispoView === "moi" ? "on" : ""}">Moi</button><button data-v="equipe" class="${S.dispoView === "equipe" ? "on" : ""}">Équipe</button></div>
+    <div class="seg main-seg" style="margin-bottom:16px"><button data-v="moi" class="${S.dispoView === "moi" ? "on" : ""}">Moi</button><button data-v="equipe" class="${S.dispoView === "equipe" ? "on" : ""}">Équipe</button></div>
     ${S.dispoView === "moi" ? `
       <div class="card dgrid-card">
         <div class="card-title"><h2>Mes 7 prochains jours</h2><span class="legend"><span><i class="lg-on"></i>Dispo</span></span></div>
@@ -1191,10 +1328,10 @@ function openDayEditor(w, mine, label) {
       <div class="de-sum" id="sum"></div>
       ${HOUR_GROUPS.map(([l, a, b]) => `<div><div class="small muted" style="margin-bottom:6px">${l}</div>
         <div class="hour-btns">${HOURS.slice(a, b).map((h) => `<button class="hb" data-h="${h}"><b>${pad(h)}h</b><small>→ ${pad((h + 1) % 24)}h</small></button>`).join("")}</div></div>`).join("")}
-      <div class="chips" style="flex-wrap:wrap">${PRESETS.map(([l], i) => `<button class="chip" data-p="${i}">${l}</button>`).join("")}</div>
+      <div class="chips fit" style="flex-wrap:wrap">${PRESETS.map(([l], i) => `<button class="chip" data-p="${i}">${l}</button>`).join("")}</div>
       <div class="divider" style="margin:4px 0"></div>
       <div class="small muted">Pareil pour</div>
-      <div class="chips" style="flex-wrap:wrap">${DAYS.map((d, i) => i === w ? "" : `<button class="chip" data-copy="${i}">${d}</button>`).join("")}</div>
+      <div class="chips fit" style="flex-wrap:wrap">${DAYS.map((d, i) => i === w ? "" : `<button class="chip" data-copy="${i}">${d}</button>`).join("")}</div>
       <button class="btn primary block" id="save">Enregistrer</button>
     </div>`;
   openModal(`${label || cap(DAYS_LONG[w])}${label && label !== cap(DAYS_LONG[w]) ? ` · ${DAYS_LONG[w]}` : ""}`, html, (m, close) => {
@@ -1204,7 +1341,20 @@ function openDayEditor(w, mine, label) {
       $("#sum", m).innerHTML = r.length ? `<span class="tiny muted">Dispo</span><b>${r.map(rangeLabel).join("  ·  ")}</b>` : `<span class="tiny muted">Dispo</span><b class="dim">Pas dispo</b>`;
     };
     draw();
-    $$("[data-h]", m).forEach((b) => b.onclick = () => { const h = +b.dataset.h; sel.has(h) ? sel.delete(h) : sel.add(h); haptic(8); draw(); });
+    // Glisser d'une heure à l'autre coche (ou décoche) toute la plage
+    let from = null, painted = false, mode = true;
+    m.addEventListener("pointerdown", (e) => { from = e.target.closest?.("[data-h]"); painted = false; });
+    m.addEventListener("pointermove", (e) => {
+      if (!from || !e.buttons) return;
+      const b = document.elementFromPoint(e.clientX, e.clientY)?.closest("[data-h]");
+      if (!b || (b === from && !painted)) return;
+      if (!painted) { painted = true; mode = !sel.has(+from.dataset.h); }
+      const n = sel.size;
+      [from, b].forEach((x) => { const h = +x.dataset.h; mode ? sel.add(h) : sel.delete(h); });
+      if (sel.size !== n) { haptic(6); draw(); }
+    });
+    ["pointerup", "pointercancel"].forEach((t) => m.addEventListener(t, () => { from = null; }));
+    $$("[data-h]", m).forEach((b) => b.onclick = () => { if (painted) { painted = false; return; } const h = +b.dataset.h; sel.has(h) ? sel.delete(h) : sel.add(h); haptic(8); draw(); });
     $$("[data-p]", m).forEach((b) => b.onclick = () => { sel = new Set(PRESETS[+b.dataset.p][1]); haptic(8); draw(); });
     $$("[data-copy]", m).forEach((b) => b.onclick = () => { const d = +b.dataset.copy; copyTo.has(d) ? copyTo.delete(d) : copyTo.add(d); b.classList.toggle("on", copyTo.has(d)); });
     $("#save", m).onclick = () => act(async () => {
@@ -1255,7 +1405,7 @@ function nextDateFor(w, h) {
 //  PROGRÈS (stats · routine · retours)
 // ============================================================
 async function pageProgres(el, sub) {
-  const tabs = `<div class="seg" style="margin-bottom:16px">
+  const tabs = `<div class="seg main-seg" style="margin-bottom:16px">
     <button data-sub="stats" class="${sub === "stats" ? "on" : ""}">Stats</button>
     <button data-sub="routine" class="${sub === "routine" ? "on" : ""}">Routine</button>
     <button data-sub="retours" class="${sub === "retours" ? "on" : ""}">Retours</button></div>`;
@@ -1448,6 +1598,8 @@ async function renderStats(el) {
   const STAT_IC = { ACS: "crosshair", "K/D": "swords", HS: "target", Victoires: "trophy" };
   const statTile = (label, valueHTML, hint) => `<div class="stat">${STAT_IC[label] ? `<span class="stat-ic">${icon(STAT_IC[label])}</span>` : ""}${valueHTML}<span>${label}</span><small>${hint}</small></div>`;
 
+  const SEC = "stats";
+  const statSecs = secTabs(SEC, [...(sel.riot_name && sm ? [["evo", "Évolution"], ["agents", "Agents"], ["maps", "Maps"], ["parties", "Parties"]] : []), ["equipe", "Équipe"]]);
   el.innerHTML = `<div class="stack">
     ${!keySet ? `<div class="notice warn">${icon("info")}<div><b>Clé HenrikDev manquante</b></div></div>` : ""}
     <div class="chips players">${players.map((m) => `<button class="chip ${m.id === sel.id ? "on" : ""}" data-m="${m.id}">${avatar(m, "xs")}${esc(m.display_name)}</button>`).join("")}</div>
@@ -1477,23 +1629,24 @@ async function renderStats(el) {
       </div>
     </div>
 
-    <div class="card"><div class="card-title"><h2>Évolution de l'ACS</h2></div>${acsChart(mine, A)}</div>
+    ${statSecs}
+    <div class="card" ${secAttr(SEC, "evo")}><div class="card-title"><h2>Évolution de l'ACS</h2></div>${acsChart(mine, A)}</div>
 
-    <div class="card"><div class="card-title"><h2>Agents</h2></div>
+    <div class="card" ${secAttr(SEC, "agents")}><div class="card-title"><h2>Agents</h2></div>
       <div class="agent-grid">${agents.slice(0, 6).map((g) => `<button class="agent-card ${F.agent === g.key ? "on" : ""}" data-fagent="${esc(g.key)}">
         ${agentIcon(A, g.key, "lg")}
         <div class="grow"><b>${esc(g.key)}</b><div class="tiny muted">${g.list.length} partie${g.list.length > 1 ? "s" : ""} · ${g.sm.wr}% V</div></div>
         <div class="ac-stats"><span><b>${g.sm.acs}</b> ACS</span><span><b>${g.sm.kd}</b> K/D</span></div></button>`).join("")}</div>
     </div>
 
-    <div class="card"><div class="card-title"><h2>Maps</h2></div>
+    <div class="card" ${secAttr(SEC, "maps")}><div class="card-title"><h2>Maps</h2></div>
       <div class="map-grid">${maps.slice(0, 6).map((g) => `<button class="map-card ${F.map === g.key ? "on" : ""}" data-fmap="${esc(g.key)}" ${mapBgHD(A, g.key, 480)}>
         <div class="mc-name">${esc(g.key)}</div>
         <div class="mc-rec"><b>${g.sm.wins}V ${g.list.length - g.sm.wins}D</b><span>${g.sm.wr}%</span></div>
         <div class="mc-bar"><div style="width:${g.sm.wr}%"></div></div></button>`).join("")}</div>
     </div>
 
-    <div class="card"><h2>Dernières parties</h2>
+    <div class="card" ${secAttr(SEC, "parties")}><h2>Dernières parties</h2>
       <div class="matches">${mine.slice(0, 10).map((s) => `<button class="match ${s.won ? "w" : s.won === false ? "l" : ""}" data-match="${esc(s.match_id)}" ${mapBgHD(A, s.map, 480)}>
         ${agentIcon(A, s.agent)}
         <div class="m-main"><b>${esc(s.map || "—")}</b><span class="tiny muted">${modeFr(s.mode)} · ${new Date(s.played_at).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })}</span></div>
@@ -1502,7 +1655,8 @@ async function renderStats(el) {
       </button>`).join("")}</div>
     </div>`}
 
-    ${team.length ? `<div class="card"><div class="card-title"><h2>Classement de l'équipe</h2></div>
+    ${sel.riot_name && sm ? "" : statSecs}
+    ${team.length ? `<div class="card" ${secAttr(SEC, "equipe")}><div class="card-title"><h2>Classement de l'équipe</h2></div>
       ${team.map((t, i) => `<button class="rank-row ${t.m.id === sel.id ? "on" : ""}" data-m="${t.m.id}">
         <span class="rank">${i + 1}</span>
         ${t.main ? agentIcon(A, t.main) : avatar(t.m, "sm")}
@@ -1510,13 +1664,14 @@ async function renderStats(el) {
         ${t.s ? `<div class="rank-stats"><span><b>${t.s.acs}</b>ACS</span><span><b>${t.s.kd}</b>K/D</span><span class="desk-inline"><b>${t.s.wr}%</b>V</span></div>` : '<span class="tiny dim">pas de parties</span>'}</button>`).join("")}
     </div>` : ""}
 
-    ${teamMaps.length ? `<div class="card"><div class="card-title"><h2>Maps de l'équipe</h2></div>
+    ${teamMaps.length ? `<div class="card" ${secAttr(SEC, "equipe")}><div class="card-title"><h2>Maps de l'équipe</h2></div>
       <div class="map-grid">${teamMaps.map((p) => `<div class="map-card" ${mapBgHD(A, p.map, 480)}>
         <div class="mc-name">${esc(p.map)}</div>
         <div class="mc-rec"><b>${p.w}V ${p.n - p.w}D</b><span>${Math.round((p.w / p.n) * 100)}%</span></div>
         <div class="mc-bar"><div style="width:${Math.round((p.w / p.n) * 100)}%"></div></div></div>`).join("")}</div></div>` : ""}
   </div>`;
 
+  bindSecs(el);
   $$("[data-m]", el).forEach((b) => b.onclick = () => { haptic(8); S.statsMember = b.dataset.m; route(); });
   $$("[data-fagent]", el).forEach((b) => b.onclick = () => { haptic(8); F.agent = F.agent === b.dataset.fagent ? null : b.dataset.fagent; route(); });
   $$("[data-fmap]", el).forEach((b) => b.onclick = () => { haptic(8); F.map = F.map === b.dataset.fmap ? null : b.dataset.fmap; route(); });
@@ -2210,7 +2365,7 @@ async function pageStratEdit(el, id, preMap) {
     el.innerHTML = `<div class="sbx2">
       <div class="s-top">
         <a class="btn icon ghost" href="${back}" aria-label="Retour">${icon("back")}</a>
-        <button class="s-mapcard" id="smap" ${mapBgHD(A, D.map, 560)}><b>${D.map}</b>${icon("chevron")}</button>
+        <button class="s-mapcard" id="smap" ${mapBgHD(A, D.map, 560)}><b>${D.map}</b><small class="phone-only ellipsis">${esc(D.title || "Sans nom")}</small>${icon("chevron")}</button>
         <button class="s-side ${D.side}" id="sside" title="Changer de camp">${icon("refresh")}<span>${D.side === "def" ? "Défense" : "Attaque"}</span></button>
         <input class="s-title" id="stitleTop" maxlength="80" value="${esc(D.title)}" placeholder="Nom de la strat">
       </div>
@@ -2343,12 +2498,17 @@ async function pageStratEdit(el, id, preMap) {
     $("#trash", el).onclick = () => { if (D.sel) change(() => { step().objs = step().objs.filter((x) => x.id !== D.sel); D.sel = null; }); };
     $("#delStep", el).onclick = () => { if (step().objs.length) change(() => { step().objs = []; D.sel = null; }); };
     $("#delAll", el).onclick = () => confirmModal("Tout effacer ?", "Toutes les étapes sont vidées.", "Tout effacer", async () => change(() => { D.steps.forEach((s) => { s.objs = []; }); D.sel = null; }));
-    $("#more", el).onclick = () => openModal(D.title || "Strat", `<div class="pp-list">
+    $("#more", el).onclick = () => openModal(D.title || "Strat", `<label class="field phone-only" style="margin-bottom:12px">Nom de la strat<input class="input" id="mname" maxlength="80" value="${esc(D.title)}" placeholder="Split A rapide" enterkeyhint="done"></label>
+      <div class="pp-list">
       <button class="pp" id="mmap">${icon("grid")}<span class="grow">Changer de map</span></button>
       <button class="pp" id="mpb">${icon("book")}<span class="grow">Ajouter au playbook</span></button>
       ${D.id ? `<button class="pp" id="mdup">${icon("copy")}<span class="grow">Dupliquer la strat</span></button>
       <button class="pp danger" id="mdel">${icon("trash")}<span class="grow">Supprimer la strat</span></button>` : ""}</div>
-      <div class="tiny dim" style="margin-top:12px">Raccourcis : V D E T I · 1–9 étapes · Espace lecture · Suppr · Ctrl+Z · F</div>`, (box, close) => {
+      <div class="tiny dim desk-only" style="margin-top:12px">Raccourcis : V D E T I · 1–9 étapes · Espace lecture · Suppr · Ctrl+Z · F</div>`, (box, close) => {
+      const nm = $("#mname", box);
+      nm.oninput = () => { if (!D.typing) { D.undo.push(snap()); D.redo = []; D.typing = true; } D.title = nm.value; $("#smap small", el).textContent = D.title || "Sans nom"; $("#stitleTop", el).value = D.title; save(); };
+      nm.onblur = () => { D.typing = false; };
+      nm.onkeydown = (e) => { if (e.key === "Enter") { nm.blur(); close(); } };
       $("#mmap", box).onclick = () => { close(); pickMap(); };
       $("#mpb", box).onclick = async () => { close(); await flush(); if (!D.id) return toast("Pose d'abord quelque chose sur la map", true); addToPlaybook("strat", D.id, D.title || `Strat ${D.map}`); };
       $("#mdup", box)?.addEventListener("click", () => act(async () => {
@@ -3173,6 +3333,29 @@ async function loadRoutine(memberId, items, logs) {
   const today = todayKey();
   return { items, logs, perDay, streak, todayDone: perDay[today] || 0, doneToday: new Set(logs.filter((l) => l.day === today).map((l) => l.item_id)) };
 }
+const routineRow = (it, done, editable = false) => `<div class="check ${done ? "done" : ""}" data-item="${it.id}">
+    <button class="box" aria-label="Cocher ${esc(it.label)}">${icon("check")}</button>
+    <div class="grow"><div class="lbl" style="font-weight:600">${esc(it.label)}</div>${it.detail ? `<div class="tiny muted">${esc(it.detail)}</div>` : ""}</div>
+    ${editable ? `<button class="btn icon ghost sm" data-edit="${it.id}" aria-label="Modifier">${icon("edit")}</button>` : ""}</div>`;
+function bindRoutine(el) {
+  const toggle = (row, b) => {
+    const id = row.dataset.item, done = row.classList.contains("done");
+    row.classList.toggle("done");
+    haptic();
+    const allDone = !done && $$("[data-item]", el).every((x) => x.classList.contains("done"));
+    if (allDone) celebrate(b);
+    act(async () => {
+      if (done) ok(await sb.from("ph_routine_logs").delete().eq("item_id", id).eq("day", todayKey()));
+      else ok(await sb.from("ph_routine_logs").insert({ item_id: id, member_id: S.me.id, day: todayKey() }));
+      setTimeout(route, allDone ? 900 : 0);
+    }, allDone ? "Routine terminée 🔥" : undefined);
+  };
+  // PC : la case. Téléphone : toute la ligne.
+  $$("[data-item]", el).forEach((row) => row.addEventListener("click", (e) => {
+    if (e.target.closest("[data-edit]")) return;
+    if (e.target.closest(".box") || isPhone()) toggle(row, $(".box", row));
+  }));
+}
 async function renderRoutine(el) {
   const r = await loadRoutine(S.me.id);
   const since = new Date(); since.setDate(since.getDate() - 70);
@@ -3189,10 +3372,7 @@ async function renderRoutine(el) {
     <div class="stack">
       <div class="card">
         <div class="card-title"><h2>Aujourd'hui</h2><b class="mono">${r.todayDone}/${r.items.length}</b></div>
-        ${r.items.length ? r.items.map((it) => `<div class="check ${r.doneToday.has(it.id) ? "done" : ""}" data-item="${it.id}">
-            <button class="box" aria-label="Cocher">${icon("check")}</button>
-            <div class="grow"><div class="lbl" style="font-weight:600">${esc(it.label)}</div>${it.detail ? `<div class="tiny muted">${esc(it.detail)}</div>` : ""}</div>
-            <button class="btn icon ghost sm" data-edit="${it.id}" aria-label="Modifier">${icon("edit")}</button></div>`).join("")
+        ${r.items.length ? r.items.map((it) => routineRow(it, r.doneToday.has(it.id), true)).join("")
           : `
              <div class="row wrap">${ROUTINE_PRESETS.map(([l, d], i) => `<button class="btn sm" data-preset="${i}">${icon("plus")} ${esc(l)}</button>`).join("")}</div>`}
         <div class="divider"></div>
@@ -3212,18 +3392,7 @@ async function renderRoutine(el) {
     </div>
   </div>`;
 
-  $$("[data-item] .box", el).forEach((b) => b.onclick = () => {
-    const row = b.closest("[data-item]"), id = row.dataset.item, done = row.classList.contains("done");
-    row.classList.toggle("done");
-    haptic();
-    const allDone = !done && $$("[data-item]", el).every((x) => x.classList.contains("done"));
-    if (allDone) celebrate(b);
-    act(async () => {
-      if (done) ok(await sb.from("ph_routine_logs").delete().eq("item_id", id).eq("day", todayKey()));
-      else ok(await sb.from("ph_routine_logs").insert({ item_id: id, member_id: S.me.id, day: todayKey() }));
-      setTimeout(route, allDone ? 900 : 0);
-    }, allDone ? "Routine terminée 🔥" : undefined);
-  });
+  bindRoutine(el);
   const addItem = (label, detail = null) => act(async () => {
     if (!label) throw new Error("Écris un exercice");
     ok(await sb.from("ph_routine_items").insert({ member_id: S.me.id, label, detail, position: r.items.length }));
@@ -3331,9 +3500,10 @@ async function pageEquipe(el) {
 
   el.innerHTML = `
     <div class="page-head"><h1>Équipe</h1></div>
-    <div class="grid two">
+    ${secTabs("equipe", [["roster", "Roster"], ["moi", "Mon profil"], ["app", "Appli"], ...(me.is_admin ? [["admin", "Admin"]] : [])])}
+    <div class="grid two team-grid">
       <div class="stack">
-        <div class="card"><div class="card-title"><h2>Roster</h2><span class="tiny muted">${icon("bell", "xs")} ${covered}/${S.members.length} reçoivent les rappels</span></div>
+        <div class="card" ${secAttr("equipe", "roster")}><div class="card-title"><h2>Roster</h2><span class="tiny muted">${icon("bell", "xs")} ${covered}/${S.members.length} reçoivent les rappels</span></div>
           ${["titulaire", "remplacant", "staff"].map((s) => {
             const ms = S.members.filter((m) => m.status === s);
             return ms.length ? `<div class="section-label">${STATUS[s]}s · ${ms.length}</div>${ms.map((m) => {
@@ -3348,19 +3518,19 @@ async function pageEquipe(el) {
             }).join("")}` : "";
           }).join("")}
         </div>
-        <div class="card"><h2>Inviter</h2>
+        <div class="card" ${secAttr("equipe", "roster")}><h2>Inviter</h2>
           <div class="row wrap"><span class="kbd mono">${esc(team?.join_code || "")}</span>
             <button class="btn sm" id="copy">${icon("copy")} Copier l'invitation</button>
             ${me.is_admin ? `<button class="btn sm ghost" id="newcode">Nouveau code</button>` : ""}</div>
         </div>
         ${me.is_admin ? `
-        <div class="card"><div class="card-title"><h2>Rappels automatiques</h2>${rem ? `<span class="badge ${remOk ? "ok" : "bad"}">${remOk ? "Actifs" : "En panne"}</span>` : ""}</div>
+        <div class="card" ${secAttr("equipe", "admin")}><div class="card-title"><h2>Rappels automatiques</h2>${rem ? `<span class="badge ${remOk ? "ok" : "bad"}">${remOk ? "Actifs" : "En panne"}</span>` : ""}</div>
           <div class="small muted">Dernier passage : ${rem ? relTime(rem.updated_at) : "jamais"}${rem?.value?.error ? ` — ${esc(rem.value.error)}` : ""}</div>
           ${log?.length ? `<div class="log">${log.map((l) => `<div class="log-row"><i class="dot ${l.ok ? "present" : "absent"}"></i>
             <span class="grow ellipsis">${esc(member(l.member_id)?.display_name || (l.channel === "discord" ? "Discord" : "—"))} · ${esc({ "24h": "veille", relance: "relance", "1h": "1 h avant", test: "test" }[l.kind] || l.kind)}</span>
             <span class="tiny dim">${relTime(l.created_at)}</span></div>`).join("")}</div>` : '<div class="tiny dim" style="margin-top:8px">—</div>'}
         </div>
-        <div class="card"><h2>Réglages admin</h2>
+        <div class="card" ${secAttr("equipe", "admin")}><h2>Réglages admin</h2>
           <div class="stack">
             <label class="field">Clé API HenrikDev ${sec.henrik_api_key ? '<span class="badge ok">Enregistrée</span>' : '<span class="badge warn">Manquante</span>'}
               <div class="row"><input class="input grow" id="hk" type="password" autocomplete="off" placeholder="${sec.henrik_api_key ? "•••••• (remplacer)" : "HDEV-xxxxxxxx-…"}"><button class="btn" id="hkSave">OK</button></div></label>
@@ -3371,8 +3541,8 @@ async function pageEquipe(el) {
       </div>
 
       <div class="stack">
-        <div class="card" id="pushCard"><h2>Rappels sur cet appareil</h2><div id="pushBody" class="muted small">…</div></div>
-        <div class="card"><h2>Calendrier</h2>
+        <div class="card" id="pushCard" ${secAttr("equipe", "app")}><h2>Rappels sur cet appareil</h2><div id="pushBody" class="muted small">…</div></div>
+        <div class="card" ${secAttr("equipe", "app")}><h2>Calendrier</h2>
           
           <div class="row wrap">
             <a class="btn sm" href="${esc(calWebcal)}">${icon("cal")} iPhone / Mac</a>
@@ -3380,7 +3550,7 @@ async function pageEquipe(el) {
             <button class="btn sm ghost" data-copy-text="${esc(calHttps)}">${icon("copy")} Copier le lien</button>
           </div>
         </div>
-        <div class="card"><h2>Mon profil</h2>
+        <div class="card" ${secAttr("equipe", "moi")}><h2>Mon profil</h2>
           <div class="form-grid">
             <label class="field full">Pseudo<input class="input" id="pn" maxlength="30" value="${esc(me.display_name)}"></label>
             <label class="field full">Riot ID<input class="input" id="riot" maxlength="40" placeholder="Pseudo#TAG" value="${esc(riot)}" autocapitalize="off" autocorrect="off"></label>
@@ -3391,11 +3561,12 @@ async function pageEquipe(el) {
           </div>
           <button class="btn primary block" id="saveP" style="margin-top:14px">Enregistrer</button>
         </div>
-        <div class="card" id="installCard"><h2>Installer l'appli</h2><div id="installBody"></div></div>
-        <button class="btn ghost" id="logout">${icon("logout")} Se déconnecter</button>
+        <div class="card" id="installCard" ${secAttr("equipe", "app")}><h2>Installer l'appli</h2><div id="installBody"></div></div>
+        <button class="btn ghost" id="logout" ${secAttr("equipe", "moi")}>${icon("logout")} Se déconnecter</button>
       </div>
     </div>`;
 
+  bindSecs(el);
   bindCopy(el);
   bindPlayerLinks(el);
   $$("[data-rp]", el).forEach((b) => b.onclick = () => { const v = $("#role", el).value === b.dataset.rp ? "" : b.dataset.rp; $("#role", el).value = v; $$("[data-rp]", el).forEach((x) => x.classList.toggle("on", x.dataset.rp === v)); haptic(8); });

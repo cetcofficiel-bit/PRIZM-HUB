@@ -3,6 +3,7 @@
 // • Bruit allégé (moins d'octaves pour la déformation) : ~35 % de calcul en moins
 // • Fluidité : animation à la fréquence de l'écran, résolution qui s'adapte toute seule à la puissance du téléphone
 // • Pause quand l'onglet est caché ou qu'une fenêtre est ouverte
+// • Téléphone : arrêté une fois connecté (fond uni, pour la batterie et la lisibilité)
 (() => {
   const canvas = document.getElementById("bg");
   if (!canvas) return;
@@ -100,10 +101,18 @@ void main(){
     gl.uniform1f(uT, ((now - t0) / 1000) * SPEED);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
-  addEventListener("resize", resize);
-  document.addEventListener("visibilitychange", () => {
+  const phone = matchMedia("(max-width: 899px), (max-height: 500px)");
+  let on = false;
+  const sync = () => {
+    const want = !document.hidden && !(phone.matches && document.body.classList.contains("in-app"));
+    if (want === on) return;
+    on = want;
     cancelAnimationFrame(raf);
-    if (!document.hidden) { last = 0; raf = requestAnimationFrame(frame); }
-  });
-  raf = requestAnimationFrame(frame);
+    if (on) { last = 0; raf = requestAnimationFrame(frame); }
+  };
+  addEventListener("resize", resize);
+  document.addEventListener("visibilitychange", sync);
+  phone.addEventListener("change", sync);
+  new MutationObserver(sync).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+  sync();
 })();

@@ -18,6 +18,7 @@ L'espace de l'équipe esport **PRIZM** (Valorant) : planning, dispos et progress
 ## Technique
 
 - Site statique (HTML/CSS/JS, aucune compilation) hébergé sur GitHub Pages
+- `styles.css` : styles communs et ordinateur. `mobile.css` : téléphone et tablette, chargé seulement sous 900 px de large ou 500 px de haut
 - Base Supabase (projet `valo-team`, tables `ph_*`) avec RLS
 - Connexion Discord via Supabase Auth
 - Edge Functions :
