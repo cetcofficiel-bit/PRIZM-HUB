@@ -7,7 +7,7 @@ L'espace de l'équipe esport **PRIZM** (Valorant) : planning, dispos et progress
 ## Fonctionnalités
 
 - **Planning** : praccs, matchs, tournois, calls et entraînements, avec répétition chaque semaine. Chacun répond Présent / Peut-être / Absent. L'appli prévient quand il manque des titulaires et dit quels remplaçants sont dispo.
-- **Rappels** : notification push la veille et 1 h avant chaque événement. Un message Discord de secours, en option, mentionne ceux qui n'ont pas répondu.
+- **Rappels** : notification push à toute l'équipe dès qu'un événement est créé, puis la veille, 2 h avant pour ceux qui n'ont pas répondu, et 1 h avant. Un message Discord de secours, en option, mentionne ceux qui n'ont pas répondu.
 - **Dispos** : chaque joueur remplit sa semaine type. La vue Équipe croise les grilles et propose les créneaux où les 5 titulaires sont libres, avec un bouton « Planifier ».
 - **Progrès**
   - Stats Valorant automatiques via HenrikDev : ACS, K/D, HS%, winrate, agents
@@ -23,7 +23,7 @@ L'espace de l'équipe esport **PRIZM** (Valorant) : planning, dispos et progress
 - Connexion Discord via Supabase Auth
 - Edge Functions :
   - `send-reminders` : appelée toutes les 5 min par pg_cron
-  - `hub-api` : stats HenrikDev toutes les 3 h et notification de test
+  - `hub-api` : stats HenrikDev toutes les 3 h, notification de test et notification à la création d'un événement
 - Web Push avec clés VAPID, chiffrement RFC 8291 fait maison en WebCrypto
 
 Le dossier `supabase/functions/` contient une copie du code des Edge Functions déployées.

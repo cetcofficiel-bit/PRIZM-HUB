@@ -1182,6 +1182,11 @@ function openEventForm(e = null, pre = {}) {
         close(); toast(n > 1 ? `${n} événements créés` : "Événement créé");
         location.hash = n > 1 ? "#/planning" : `#/event/${created[0].id}`;
         if (n > 1) route();
+        // L'équipe est prévenue tout de suite (une seule notif pour une série), sans bloquer l'écran
+        sb.functions.invoke("hub-api", { body: { action: "new-event", event: created[0].id, count: n } }).then(({ data, error }) => {
+          if (error) throw error;
+          if (data?.sent) toast(data.sent > 1 ? `${data.sent} joueurs prévenus` : "1 joueur prévenu");
+        }).catch((err) => { console.error(err); toast("Événement créé, mais l'équipe n'a pas pu être prévenue", true); });
       }
     });
   });
@@ -3528,7 +3533,7 @@ async function pageEquipe(el) {
         <div class="card" ${secAttr("equipe", "admin")}><div class="card-title"><h2>Rappels automatiques</h2>${rem ? `<span class="badge ${remOk ? "ok" : "bad"}">${remOk ? "Actifs" : "En panne"}</span>` : ""}</div>
           <div class="small muted">Dernier passage : ${rem ? relTime(rem.updated_at) : "jamais"}${rem?.value?.error ? ` — ${esc(rem.value.error)}` : ""}</div>
           ${log?.length ? `<div class="log">${log.map((l) => `<div class="log-row"><i class="dot ${l.ok ? "present" : "absent"}"></i>
-            <span class="grow ellipsis">${esc(member(l.member_id)?.display_name || (l.channel === "discord" ? "Discord" : "—"))} · ${esc({ "24h": "veille", relance: "relance", "1h": "1 h avant", test: "test" }[l.kind] || l.kind)}</span>
+            <span class="grow ellipsis">${esc(member(l.member_id)?.display_name || (l.channel === "discord" ? "Discord" : "—"))} · ${esc({ new: "nouvel événement", "24h": "veille", relance: "relance", "1h": "1 h avant", test: "test" }[l.kind] || l.kind)}</span>
             <span class="tiny dim">${relTime(l.created_at)}</span></div>`).join("")}</div>` : '<div class="tiny dim" style="margin-top:8px">—</div>'}
         </div>
         <div class="card" ${secAttr("equipe", "admin")}><h2>Réglages admin</h2>

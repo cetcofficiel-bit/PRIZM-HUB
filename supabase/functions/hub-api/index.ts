@@ -1,5 +1,6 @@
 // PRIZM-HUB — actions à la demande
 //  - { action: "test-push" }   : envoie une notif de test sur mes appareils
+//  - { action: "new-event" }   : prévient l'équipe d'un événement qu'on vient de créer
 //  - { action: "sync-stats" }  : récupère les derniers matchs Valorant (HenrikDev)
 // Appelable par un membre connecté (JWT) ou par pg_cron (en-tête x-cron-secret).
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -148,6 +149,77 @@ async function syncMember(db: any, key: string, m: any) {
   return total;
 }
 
+// ---------- Nouvel événement : prévenir l'équipe ----------
+const TYPE_LABEL: Record<string, string> = {
+  pracc: "Pracc", match: "Match", tournoi: "Tournoi", call: "Call", entrainement: "Entraînement", autre: "Événement",
+};
+const TZ = "Europe/Paris";
+const parisDay = (d: Date) => new Intl.DateTimeFormat("fr-CA", { timeZone: TZ }).format(d);
+const parisTime = (d: Date) => new Intl.DateTimeFormat("fr-FR", { timeZone: TZ, hour: "2-digit", minute: "2-digit" }).format(d);
+function dayLabel(d: Date) {
+  const day = parisDay(d);
+  if (day === parisDay(new Date())) return "Aujourd'hui";
+  if (day === parisDay(new Date(Date.now() + 86400e3))) return "Demain";
+  const s = new Intl.DateTimeFormat("fr-FR", { timeZone: TZ, weekday: "long", day: "numeric", month: "long" }).format(d);
+  return s[0].toUpperCase() + s.slice(1);
+}
+
+async function notifyNewEvent(db: any, S: any, memberId: string, eventId: unknown, count: unknown) {
+  if (typeof eventId !== "string" || !/^[0-9a-f-]{36}$/i.test(eventId)) return json({ error: "Événement manquant" }, 400);
+  const { data: e } = await db.from("ph_events").select("*").eq("id", eventId).maybeSingle();
+  if (!e) return json({ error: "Événement introuvable" }, 404);
+  // Seulement son créateur, et juste après la création
+  if (e.created_by !== memberId || Date.now() - new Date(e.created_at).getTime() > 10 * 60e3) return json({ error: "Non autorisé" }, 403);
+  const start = new Date(e.starts_at), left = start.getTime() - Date.now();
+  if (e.cancelled || left <= 0) return json({ sent: 0, skipped: true });
+
+  // Réserver l'envoi : jamais deux fois le même
+  const { error: lockErr } = await db.from("ph_reminders_sent").insert({ event_id: e.id, kind: "new" });
+  if (lockErr) return json({ sent: 0, skipped: true });
+  // Événement tout proche : cette notif remplace le rappel qui partirait dans les 5 min.
+  // Si ce rappel est déjà parti, on ne double pas. Avec Discord, on le laisse partir (il mentionne aussi sur Discord).
+  const due = left <= 61 * 60e3 ? null : left <= 125 * 60e3 ? "relance" : left <= 24 * 3600e3 + 5 * 60e3 ? "24h" : null;
+  if (due) {
+    if (S.discord_webhook) return json({ sent: 0, skipped: true });
+    const { error } = await db.from("ph_reminders_sent").insert({ event_id: e.id, kind: due });
+    if (error) return json({ sent: 0, skipped: true });
+  }
+
+  const day = parisDay(start);
+  const [{ data: subs }, { data: absences }] = await Promise.all([
+    db.from("ph_push_subs").select("*").neq("member_id", memberId),
+    db.from("ph_absences").select("member_id").lte("start_date", day).gte("end_date", day),
+  ]);
+  const away = new Set((absences ?? []).map((a: any) => a.member_id));
+  const n = Math.min(12, Math.max(1, Math.floor(Number(count)) || 1));
+  const name = e.opponent ? `${TYPE_LABEL[e.type] ?? "Événement"} vs ${e.opponent}` : (e.title || TYPE_LABEL[e.type]);
+  const when = `${dayLabel(start)} · ${parisTime(start)}${e.map ? ` · ${e.map}` : ""}`;
+  const payload = {
+    title: `PRIZM · Nouveau : ${name}`,
+    body: n > 1 ? `${when}\nChaque semaine, ${n} fois. Tu seras là ?` : `${when}\nPrésent ou absent ?`,
+    // Série : on ouvre le planning pour répondre à chaque date
+    url: n > 1 ? `${APP_URL}#/planning` : `${APP_URL}#/event/${e.id}`,
+    actions: n > 1 ? [] : [{ action: "present", title: "Présent" }, { action: "absent", title: "Absent" }],
+    eventId: e.id,
+    tag: `prizm-${e.id}`,
+  };
+  const vapid = { publicKey: S.vapid_public, privateKey: S.vapid_private, subject: "mailto:prizm-hub@users.noreply.github.com" };
+  const ttl = Math.floor(Math.min(24 * 3600, left / 1000));
+  const reached = new Set<string>();
+  await Promise.all((subs ?? []).filter((s: any) => !away.has(s.member_id)).map(async (s: any) => {
+    let code = 0, detail = "";
+    try {
+      code = await sendPush(s, payload, vapid, ttl);
+      detail = `HTTP ${code}`;
+      if (code === 404 || code === 410) { await db.from("ph_push_subs").delete().eq("id", s.id); detail += " (abonnement expiré, supprimé)"; }
+    } catch (err) { detail = String((err as Error).message ?? err); }
+    const okSend = code > 0 && code < 300;
+    if (okSend) reached.add(s.member_id);
+    await db.from("ph_notif_log").insert({ event_id: e.id, member_id: s.member_id, kind: "new", channel: "push", ok: okSend, detail });
+  }));
+  return json({ sent: reached.size });
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   START = Date.now();
@@ -190,6 +262,8 @@ Deno.serve(async (req) => {
     }
     return json({ devices: subs?.length ?? 0, ok: okCount });
   }
+
+  if (action === "new-event" && memberId) return notifyNewEvent(db, S, memberId, body.event, body.count);
 
   if (action === "sync-stats") {
     if (!S.henrik_api_key) return json({ error: "Clé HenrikDev manquante (onglet Équipe)" }, 400);
