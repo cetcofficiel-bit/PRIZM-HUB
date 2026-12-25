@@ -1123,7 +1123,7 @@ async function pageEvent(el, id, doAct) {
 
 function confirmModal(title, text, btn, fn) {
   openModal(title, `<p class="muted" style="margin-top:0">${esc(text)}</p><div class="row" style="justify-content:flex-end"><button class="btn" data-close>Retour</button><button class="btn danger" id="yes">${esc(btn)}</button></div>`,
-    (m, close) => { $("#yes", m).onclick = () => act(async () => { await fn(); close(); }); });
+    (m, close) => { const b = $("#yes", m); b.onclick = async () => { b.disabled = true; await act(async () => { await fn(); close(); }); b.disabled = false; }; });
 }
 
 // ---------- Formulaire événement ----------
@@ -3533,8 +3533,9 @@ async function pageEquipe(el) {
         <div class="card" ${secAttr("equipe", "admin")}><div class="card-title"><h2>Rappels automatiques</h2>${rem ? `<span class="badge ${remOk ? "ok" : "bad"}">${remOk ? "Actifs" : "En panne"}</span>` : ""}</div>
           <div class="small muted">Dernier passage : ${rem ? relTime(rem.updated_at) : "jamais"}${rem?.value?.error ? ` — ${esc(rem.value.error)}` : ""}</div>
           ${log?.length ? `<div class="log">${log.map((l) => `<div class="log-row"><i class="dot ${l.ok ? "present" : "absent"}"></i>
-            <span class="grow ellipsis">${esc(member(l.member_id)?.display_name || (l.channel === "discord" ? "Discord" : "—"))} · ${esc({ new: "nouvel événement", "24h": "veille", relance: "relance", "1h": "1 h avant", test: "test" }[l.kind] || l.kind)}</span>
+            <span class="grow ellipsis">${esc(member(l.member_id)?.display_name || (l.channel === "discord" ? "Discord" : "—"))} · ${esc({ new: "nouvel événement", "24h": "veille", relance: "relance", "1h": "1 h avant", test: "test", "test-all": "test équipe" }[l.kind] || l.kind)}</span>
             <span class="tiny dim">${relTime(l.created_at)}</span></div>`).join("")}</div>` : '<div class="tiny dim" style="margin-top:8px">—</div>'}
+          <button class="btn block" id="testAll" style="margin-top:14px">${icon("bell")} Tester les notifs de toute l'équipe</button>
         </div>
         <div class="card" ${secAttr("equipe", "admin")}><h2>Réglages admin</h2>
           <div class="stack">
@@ -3597,6 +3598,15 @@ async function pageEquipe(el) {
   }, "Invitation copiée");
   $("#newcode", el)?.addEventListener("click", () => confirmModal("Changer le code ?", "L'ancien code ne marchera plus pour les nouveaux membres.", "Changer", async () => {
     ok(await sb.rpc("ph_new_join_code")); route();
+  }));
+  $("#testAll", el)?.addEventListener("click", () => confirmModal("Tester les notifs ?", "Toute l'équipe reçoit une notification, sur tous ses appareils.", "Envoyer", async () => {
+    const { data, error } = await sb.functions.invoke("hub-api", { body: { action: "test-push-all" } });
+    if (error) throw new Error("Échec de l'envoi, réessaie");
+    if (data.cooldown) throw new Error("Test déjà envoyé, attends une minute");
+    if (!data.ok) throw new Error("Aucun appareil n'a pu être joint");
+    const miss = (data.missing || []).map((id) => member(id)?.display_name).filter(Boolean);
+    toast(`Envoyé à ${data.reached}/${data.total} membres${miss.length ? ` · non joints : ${miss.join(", ")}` : ""}`);
+    route();
   }));
   const saveSecret = (name, inputId, label) => act(async () => {
     const v = $(inputId, el).value.trim();

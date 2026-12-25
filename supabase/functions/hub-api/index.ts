@@ -1,5 +1,6 @@
 // PRIZM-HUB — actions à la demande
 //  - { action: "test-push" }   : envoie une notif de test sur mes appareils
+//  - { action: "test-push-all" } : (admin) envoie une notif de test à toute l'équipe
 //  - { action: "new-event" }   : prévient l'équipe d'un événement qu'on vient de créer
 //  - { action: "sync-stats" }  : récupère les derniers matchs Valorant (HenrikDev)
 // Appelable par un membre connecté (JWT) ou par pg_cron (en-tête x-cron-secret).
@@ -220,6 +221,44 @@ async function notifyNewEvent(db: any, S: any, memberId: string, eventId: unknow
   return json({ sent: reached.size });
 }
 
+// ---------- Test général : tous les appareils de tous les membres (admin) ----------
+async function testPushAll(db: any, S: any, memberId: string) {
+  const { data: me } = await db.from("ph_members").select("is_admin,display_name").eq("id", memberId).maybeSingle();
+  if (!me?.is_admin) return json({ error: "Réservé aux admins" }, 403);
+  // Une fois par minute au maximum, pour éviter le spam
+  const { data: recent } = await db.from("ph_notif_log").select("id").eq("kind", "test-all")
+    .gt("created_at", new Date(Date.now() - 60e3).toISOString()).limit(1);
+  if (recent?.length) return json({ cooldown: true });
+
+  const [{ data: members, error: e1 }, { data: subs, error: e2 }] = await Promise.all([
+    db.from("ph_members").select("id"),
+    db.from("ph_push_subs").select("*"),
+  ]);
+  if (e1 || e2) return json({ error: "Lecture des appareils impossible" }, 500);
+  const vapid = { publicKey: S.vapid_public, privateKey: S.vapid_private, subject: "mailto:prizm-hub@users.noreply.github.com" };
+  const payload = {
+    title: "PRIZM · Test", body: `Test envoyé par ${me.display_name}. Si tu vois ça, tes rappels marchent.`,
+    url: APP_URL, tag: "prizm-test-all",
+  };
+  const reached = new Set<string>();
+  let okCount = 0;
+  await Promise.all((subs ?? []).map(async (s: any) => {
+    let code = 0, detail = "";
+    try {
+      code = await sendPush(s, payload, vapid, 3600);
+      detail = `HTTP ${code}`;
+      if (code === 404 || code === 410) { await db.from("ph_push_subs").delete().eq("id", s.id); detail += " (abonnement expiré, supprimé)"; }
+    } catch (err) { detail = String((err as Error).message ?? err); }
+    const okSend = code > 0 && code < 300;
+    if (okSend) { okCount++; reached.add(s.member_id); }
+    await db.from("ph_notif_log").insert({ member_id: s.member_id, kind: "test-all", channel: "push", ok: okSend, detail });
+  }));
+  return json({
+    devices: subs?.length ?? 0, ok: okCount, reached: reached.size, total: members?.length ?? 0,
+    missing: (members ?? []).filter((m: any) => !reached.has(m.id)).map((m: any) => m.id),
+  });
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   START = Date.now();
@@ -262,6 +301,8 @@ Deno.serve(async (req) => {
     }
     return json({ devices: subs?.length ?? 0, ok: okCount });
   }
+
+  if (action === "test-push-all" && memberId) return testPushAll(db, S, memberId);
 
   if (action === "new-event" && memberId) return notifyNewEvent(db, S, memberId, body.event, body.count);
 

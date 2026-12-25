@@ -23,7 +23,7 @@ L'espace de l'équipe esport **PRIZM** (Valorant) : planning, dispos et progress
 - Connexion Discord via Supabase Auth
 - Edge Functions :
   - `send-reminders` : appelée toutes les 5 min par pg_cron
-  - `hub-api` : stats HenrikDev toutes les 3 h, notification de test et notification à la création d'un événement
+  - `hub-api` : stats HenrikDev toutes les 3 h, notification de test (soi ou toute l'équipe, admin) et notification à la création d'un événement
 - Web Push avec clés VAPID, chiffrement RFC 8291 fait maison en WebCrypto
 
 Le dossier `supabase/functions/` contient une copie du code des Edge Functions déployées.
