@@ -239,22 +239,10 @@ function animateCounters(root) {
 }
 const counter = (v, dec = 0, suf = "") => `<b data-count="${v}" data-dec="${dec}" data-suf="${suf}">${Number(v).toFixed(dec)}${suf}</b>`;
 
-// Lumière qui suit la souris sur les cartes (PC)
 function initNoZoom() {
   ["gesturestart", "gesturechange"].forEach((t) => document.addEventListener(t, (e) => e.preventDefault(), { passive: false }));
   document.addEventListener("touchmove", (e) => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
 }
-function initSpotlight() {
-  document.addEventListener("pointermove", (e) => {
-    if (e.pointerType !== "mouse") return;
-    const c = e.target.closest?.(".card, .ev, .agent-card, .wev, .rank-row, .day-row");
-    if (!c) return;
-    const r = c.getBoundingClientRect();
-    c.style.setProperty("--mx", `${e.clientX - r.left}px`);
-    c.style.setProperty("--my", `${e.clientY - r.top}px`);
-  }, { passive: true });
-}
-
 // Glisser à gauche / à droite pour changer d'onglet (mobile)
 function initSwipeTabs() {
   let sx = 0, sy = 0, st = 0, ok = false;
@@ -389,7 +377,6 @@ async function boot() {
   window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); S.installPrompt = e; });
   window.addEventListener("hashchange", () => { if (S.me) route(); });
   initNoZoom();
-  initSpotlight();
   initSwipeTabs();
   initPullToRefresh();
   initKeyboard();
@@ -3389,7 +3376,7 @@ async function renderRoutine(el) {
       <div class="card">
         <div class="streak"><div class="num prism-text">${r.streak}</div><div class="muted small">jour${r.streak > 1 ? "s" : ""} d'affilée<br>avec la routine complète</div></div>
         <div class="heat" style="margin-top:16px">${days.map((k) => `<i class="${r.items.length && (r.perDay[k] || 0) >= r.items.length ? "f" : r.perDay[k] ? "p" : ""}" title="${k}"></i>`).join("")}</div>
-        <div class="legend" style="margin-top:10px"><span><i style="background:var(--chrome)"></i>Complète</span><span><i style="background:rgba(255,255,255,.28)"></i>Partielle</span><span>4 dernières semaines</span></div>
+        <div class="legend" style="margin-top:10px"><span><i style="background:var(--chrome)"></i>Complète</span><span><i style="background:color-mix(in srgb, var(--text) 30%, var(--f))"></i>Partielle</span><span>4 dernières semaines</span></div>
       </div>
       <div class="card"><h2>L'équipe aujourd'hui</h2>
         ${team.map(({ m, r: tr }) => `<div class="mrow">${avatar(m, "sm")}<span class="name grow">${esc(m.display_name)}</span>
